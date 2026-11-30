@@ -10,6 +10,7 @@ use Inertia\Inertia;
 use App\Models\User;
 use App\Notifications\RolePermissionUpdatedNotification;
 use App\Support\AuditPermissions;
+use App\Support\Employees\EmployeePermissions;
 use App\Support\MasterData\MasterDataRegistry;
 use Illuminate\Support\Carbon;
 
@@ -87,7 +88,7 @@ class RoleController extends Controller
             'dashboard view recent activities',
             'dashboard view total documents',
         ];
-        foreach (array_merge($basePermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names()) as $perm) {
+        foreach (array_merge($basePermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names(), EmployeePermissions::names()) as $perm) {
             Permission::firstOrCreate(['name' => $perm]);
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -107,7 +108,34 @@ class RoleController extends Controller
             'masterData' => $this->masterDataMatrix(),
             // The Compliance group of the sidebar: Internal Audit and what a role may do in it.
             'compliance' => $this->complianceMatrix(),
+            // The Employee Information group of the sidebar: the employee list and import, and the two
+            // kinds of information (identification, salary) that stay hidden until a role is given them.
+            'employeeInformation' => $this->employeeMatrix(),
         ]);
+    }
+
+    /**
+     * Employee Information, shaped like a master-data entry plus `extras`: permissions that are NOT
+     * covered by full access (`manage employees`), because they are ticked on purpose.
+     *
+     * @return list<array{label: string, actions: list<array{action: string, permission: string, label?: string}>, manage: string, extras: list<array{permission: string, label: string}>}>
+     */
+    private function employeeMatrix(): array
+    {
+        return [[
+            'label' => 'Employees',
+            'actions' => collect(EmployeePermissions::ACTIONS)
+                ->map(fn (string $action) => array_filter([
+                    'action' => $action,
+                    'permission' => EmployeePermissions::permission($action),
+                    'label' => $action === 'import' ? 'Import from Excel' : null,
+                ]))->values()->all(),
+            'manage' => EmployeePermissions::MANAGE,
+            'extras' => [
+                ['permission' => EmployeePermissions::IDENTIFICATION, 'label' => 'See NID, birth certificate, passport, TIN, driving license'],
+                ['permission' => EmployeePermissions::SALARY, 'label' => 'See salary'],
+            ],
+        ]];
     }
 
     /**

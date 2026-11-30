@@ -3,14 +3,18 @@
 namespace App\Support\MasterData;
 
 use App\Models\AcrTemplate;
+use App\Models\CostCenter;
 use App\Models\Department;
 use App\Models\Designation;
 use App\Models\DesignationCategory;
 use App\Models\DocumentType;
+use App\Models\EmployeeCategory;
+use App\Models\EmploymentType;
 use App\Models\Grade;
 use App\Models\LeaveType;
 use App\Models\OffenceType;
 use App\Models\PayScale;
+use App\Models\Section;
 use App\Models\Unit;
 use App\Support\Payroll\Formula;
 use Illuminate\Database\Eloquent\Model;
@@ -258,9 +262,14 @@ final class MasterDataRegistry
                     'is_active' => ['boolean'],
                 ],
                 'in_use' => function (Model $department): ?string {
-                    $count = $department->users()->count();
+                    $users = $department->users()->count();
+                    if ($users) {
+                        return "{$users} user(s) are assigned to it";
+                    }
 
-                    return $count ? "{$count} user(s) are assigned to it" : null;
+                    $sections = $department->sections()->count();
+
+                    return $sections ? "{$sections} section(s) belong to it" : null;
                 },
             ],
 
@@ -697,6 +706,193 @@ final class MasterDataRegistry
                     'is_mandatory' => ['boolean'],
                     'is_active' => ['boolean'],
                 ],
+            ],
+
+            // The lists the Employee Personal File points to. Employees will refer to each by code.
+            'sections' => [
+                'label' => 'Sections',
+                'singular' => 'Section',
+                'description' => 'The sections inside each department, for example HR Operations inside Human Resources. An employee is placed in one of them.',
+                'permission' => 'sections',
+                'model' => Section::class,
+                'title_key' => 'name',
+                'order' => [['department_id', 'asc'], ['code', 'asc']],
+                'filters' => ['department_id'],
+                'import' => [
+                    'match' => 'code',
+                    'sheet' => 'Sections',
+                    'aliases' => [
+                        'code' => ['section_code'],
+                        'name' => ['section', 'section_name'],
+                        'department_id' => ['department', 'department_code', 'dept', 'dept_code'],
+                        'is_active' => ['status'],
+                    ],
+                    'examples' => [
+                        ['code' => '701', 'name' => 'HR Operations', 'department_id' => '101', 'is_active' => true],
+                        ['code' => '702', 'name' => 'Recruitment', 'department_id' => '101', 'is_active' => true],
+                    ],
+                ],
+                // A section name is unique within its department, not company-wide.
+                'unique' => [['department_id', 'name']],
+                'columns' => [
+                    ['key' => 'code', 'label' => 'Code', 'type' => 'text', 'strong' => true],
+                    ['key' => 'name', 'label' => 'Section Name', 'type' => 'text'],
+                    ['key' => 'department_id', 'label' => 'Department', 'type' => 'badge'],
+                    self::statusColumn(),
+                ],
+                'fields' => [
+                    self::codeField(),
+                    ['key' => 'name', 'label' => 'Section Name', 'type' => 'text', 'required' => true, 'maxlength' => 255, 'placeholder' => 'e.g. HR Operations'],
+                    [
+                        'key' => 'department_id',
+                        'label' => 'Department',
+                        'plural' => 'Departments',
+                        'type' => 'select',
+                        'required' => true,
+                        'help' => 'The department this section belongs to. The sheet takes the department\'s code.',
+                        'lookup' => [
+                            'model' => Department::class,
+                            'label' => fn (Model $m) => "{$m->code} - {$m->name}",
+                            'code' => 'code',
+                            'order' => 'code',
+                            'page' => 'Departments',
+                        ],
+                    ],
+                    self::activeField(),
+                ],
+                'rules' => fn (?int $id, array $input) => [
+                    'code' => self::codeRules('sections', $id),
+                    'name' => [
+                        'required', 'string', 'max:255',
+                        function (string $attribute, mixed $value, \Closure $fail) use ($id, $input) {
+                            if (! is_string($value) || ! is_numeric($input['department_id'] ?? null)) {
+                                return;
+                            }
+
+                            // A section in the Trash still holds its name in that department.
+                            $holder = Section::withTrashed()
+                                ->where('department_id', (int) $input['department_id'])
+                                ->whereRaw('LOWER(name) = ?', [mb_strtolower($value)])
+                                ->when($id, fn ($q) => $q->whereKeyNot($id))
+                                ->first();
+
+                            if ($holder?->trashed()) {
+                                $fail('A section with this name is in the Trash for this department. Restore it, or delete it permanently, first.');
+                            } elseif ($holder) {
+                                $fail('This department already has a section with this name.');
+                            }
+                        },
+                    ],
+                    'department_id' => ['required', 'integer', Rule::exists('departments', 'id')->whereNull('deleted_at')],
+                    'is_active' => ['boolean'],
+                ],
+            ],
+
+            'cost-centers' => self::nameList(
+                label: 'Cost Centers',
+                singular: 'Cost Center',
+                description: 'The accounting cost centers employees are charged to.',
+                permission: 'cost centers',
+                model: CostCenter::class,
+                table: 'cost_centers',
+                sheet: 'Cost Centers',
+                aliases: [
+                    'code' => ['cost_center_code', 'cc_code'],
+                    'name' => ['cost_center', 'cost_center_name'],
+                ],
+                examples: [
+                    ['code' => '801', 'name' => 'Head Office Administration', 'is_active' => true],
+                    ['code' => '802', 'name' => 'Factory Production', 'is_active' => true],
+                ],
+            ),
+
+            'employee-categories' => self::nameList(
+                label: 'Employee Categories',
+                singular: 'Employee Category',
+                description: 'The kinds of employee, such as Officer, Staff or Worker. This is not the same as Designation Categories, which group job titles.',
+                permission: 'employee categories',
+                model: EmployeeCategory::class,
+                table: 'employee_categories',
+                sheet: 'Employee Categories',
+                aliases: [
+                    'code' => ['category_code', 'employee_category_code'],
+                    'name' => ['category', 'employee_category', 'category_name'],
+                ],
+                examples: [
+                    ['code' => '901', 'name' => 'Officer', 'is_active' => true],
+                    ['code' => '902', 'name' => 'Worker', 'is_active' => true],
+                ],
+            ),
+
+            'employment-types' => self::nameList(
+                label: 'Employment Types',
+                singular: 'Employment Type',
+                description: 'How an employee is employed, such as Full Time, Part Time or Contract.',
+                permission: 'employment types',
+                model: EmploymentType::class,
+                table: 'employment_types',
+                sheet: 'Employment Types',
+                aliases: [
+                    'code' => ['employment_type_code', 'type_code'],
+                    'name' => ['employment_type', 'type', 'type_name'],
+                ],
+                examples: [
+                    ['code' => '1001', 'name' => 'Full Time', 'is_active' => true],
+                    ['code' => '1002', 'name' => 'Part Time', 'is_active' => true],
+                ],
+            ),
+        ];
+    }
+
+    /**
+     * A master that is only a code, a unique name and a status (cost centers, employee categories,
+     * employment types), with Excel import and export.
+     *
+     * @param  class-string<Model>  $model
+     * @param  array<string, list<string>>  $aliases  other accepted headings per field
+     * @param  list<array<string, mixed>>  $examples  the two sample rows of the template
+     * @return array<string, mixed>
+     */
+    private static function nameList(
+        string $label,
+        string $singular,
+        string $description,
+        string $permission,
+        string $model,
+        string $table,
+        string $sheet,
+        array $aliases,
+        array $examples,
+    ): array {
+        return [
+            'label' => $label,
+            'singular' => $singular,
+            'description' => $description,
+            'permission' => $permission,
+            'model' => $model,
+            'title_key' => 'name',
+            'order' => [['code', 'asc']],
+            'import' => [
+                'match' => 'code',
+                'sheet' => $sheet,
+                'aliases' => $aliases + ['is_active' => ['status']],
+                'examples' => $examples,
+            ],
+            'unique' => [['name']],
+            'columns' => [
+                ['key' => 'code', 'label' => 'Code', 'type' => 'text', 'strong' => true],
+                ['key' => 'name', 'label' => "{$singular} Name", 'type' => 'text'],
+                self::statusColumn(),
+            ],
+            'fields' => [
+                self::codeField(),
+                ['key' => 'name', 'label' => "{$singular} Name", 'type' => 'text', 'required' => true, 'maxlength' => 255],
+                self::activeField(),
+            ],
+            'rules' => fn (?int $id, array $input) => [
+                'code' => self::codeRules($table, $id),
+                'name' => ['required', 'string', 'max:255', self::uniqueName($model, $id, $singular)],
+                'is_active' => ['boolean'],
             ],
         ];
     }

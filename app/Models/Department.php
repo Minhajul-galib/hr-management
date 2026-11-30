@@ -34,6 +34,14 @@ class Department extends Model
     }
 
     /**
+     * The sections inside this department.
+     */
+    public function sections(): HasMany
+    {
+        return $this->hasMany(Section::class);
+    }
+
+    /**
      * Get active departments only.
      */
     public function scopeActive($query)

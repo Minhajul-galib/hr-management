@@ -3,6 +3,9 @@
 use App\Http\Controllers\AuditController;
 use App\Http\Controllers\MasterDataController;
 use App\Support\AuditPermissions;
+use App\Support\Employees\EmployeePermissions;
+use App\Http\Controllers\EmployeeController;
+use App\Http\Controllers\EmployeeDetailController;
 use App\Support\MasterData\MasterDataRegistry;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RoleController;
@@ -115,6 +118,39 @@ Route::middleware('auth')->group(function () {
     Route::middleware('permission:manage units|view units|create units|edit units|delete units')->group(function () {
         Route::get('/units', [\App\Http\Controllers\UnitController::class, 'index'])->name('units.index');
         Route::get('/units/{unit}', [\App\Http\Controllers\UnitController::class, 'show'])->name('units.show');
+    });
+
+    // Employee Information: the list and an employee's file need `view employees`, the Excel import `import employees`,
+    // the add form `create employees`, the edit form `edit employees` (`manage employees` is full access). NID and salary are separate permissions, checked in the controller.
+    // /import/... is registered before /{employee} so "import" is not taken for an id.
+    Route::prefix('employees')->name('employees.')->group(function () {
+        Route::middleware(EmployeePermissions::middleware('import'))->prefix('import')->name('import.')->group(function () {
+            Route::get('/template', [EmployeeController::class, 'template'])->name('template');
+            Route::post('/preview', [EmployeeController::class, 'importPreview'])->name('preview');
+            Route::post('/recheck', [EmployeeController::class, 'importRecheck'])->name('recheck');
+            Route::post('/confirm', [EmployeeController::class, 'importConfirm'])->name('confirm');
+        });
+        // The add / edit form. /create and /lookup are registered before /{employee} so they are not taken for an id.
+        Route::middleware(EmployeePermissions::middleware('create'))->group(function () {
+            Route::get('/create', [EmployeeController::class, 'create'])->name('create');
+            Route::post('/', [EmployeeController::class, 'store'])->name('store');
+        });
+        Route::middleware('permission:'.implode('|', EmployeePermissions::allowingForm()))->get('/lookup', [EmployeeController::class, 'lookup'])->name('lookup');
+        Route::middleware(EmployeePermissions::middleware('edit'))->group(function () {
+            Route::get('/{employee}/edit', [EmployeeController::class, 'edit'])->whereNumber('employee')->name('edit');
+            Route::put('/{employee}', [EmployeeController::class, 'update'])->whereNumber('employee')->name('update');
+        });
+        Route::middleware(EmployeePermissions::middleware('view'))->group(function () {
+            Route::get('/', [EmployeeController::class, 'index'])->name('index');
+            Route::get('/{employee}', [EmployeeController::class, 'show'])->name('show');
+        });
+    });
+
+    // The "view all" pages behind the Employee Information links: one table across every employee. Same permission.
+    Route::middleware(EmployeePermissions::middleware('view'))->prefix('employee-details')->name('employee-details.')->group(function () {
+        foreach (EmployeeDetailController::SECTIONS as $section) {
+            Route::get("/{$section}", [EmployeeDetailController::class, 'index'])->defaults('section', $section)->name($section);
+        }
     });
 
     // Internal Audit (Compliance): any audit permission opens the module; each action then needs its

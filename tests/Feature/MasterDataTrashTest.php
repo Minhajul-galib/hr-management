@@ -61,6 +61,10 @@ class MasterDataTrashTest extends TestCase
                 'designation_ids' => [Designation::firstOrCreate(['code' => 'md'], ['designation_category_id' => $this->designationCategory()->id, 'title' => 'Managing Director', 'serial' => 1])->id],
                 'is_active' => true],
             'document-types' => ['code' => "60{$n}", 'name' => "Document {$n}", 'module' => 'employee_profile', 'is_mandatory' => true, 'is_active' => true],
+            'sections' => ['code' => "71{$n}", 'name' => "Section {$n}", 'department_id' => Department::firstOrCreate(['code' => 'd9'], ['name' => 'Section Parent', 'short_name' => 'SP'])->id, 'is_active' => true],
+            'cost-centers' => ['code' => "80{$n}", 'name' => "Cost Center {$n}", 'is_active' => true],
+            'employee-categories' => ['code' => "91{$n}", 'name' => "Employee Category {$n}", 'is_active' => true],
+            'employment-types' => ['code' => "110{$n}", 'name' => "Employment Type {$n}", 'is_active' => true],
         };
     }
 

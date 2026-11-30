@@ -64,6 +64,10 @@ class EditorRoleTest extends TestCase
                 'designation_ids' => [Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => 'MD', 'title' => 'Managing Director', 'serial' => 1])->id],
                 'is_active' => true],
             'document-types' => ['code' => '603', 'name' => 'National ID', 'module' => 'employee_profile', 'is_mandatory' => true, 'is_active' => true],
+            'sections' => ['code' => '711', 'name' => 'Stores', 'department_id' => \App\Models\Department::create(['code' => '902', 'name' => 'Supply Chain', 'short_name' => 'SCM'])->id, 'is_active' => true],
+            'cost-centers' => ['code' => '801', 'name' => 'Head Office Administration', 'is_active' => true],
+            'employee-categories' => ['code' => '911', 'name' => 'Officer', 'is_active' => true],
+            'employment-types' => ['code' => '1101', 'name' => 'Full Time', 'is_active' => true],
         ];
     }
 

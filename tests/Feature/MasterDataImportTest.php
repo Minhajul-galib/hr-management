@@ -84,7 +84,7 @@ class MasterDataImportTest extends TestCase
     public function test_every_master_that_fits_one_row_per_record_has_an_import(): void
     {
         $this->assertSame(
-            ['departments', 'designations', 'grades', 'leave-types', 'offence-types', 'document-types'],
+            ['departments', 'designations', 'grades', 'leave-types', 'offence-types', 'document-types', 'sections', 'cost-centers', 'employee-categories', 'employment-types'],
             array_keys(self::importableMasters()),
         );
         // Criteria and rating bands are lists, which a single sheet row can't hold.
@@ -124,6 +124,13 @@ class MasterDataImportTest extends TestCase
     {
         $definition = MasterDataRegistry::find($type);
         $columns = MasterDataImporter::columns($definition);
+
+        // Sections' samples name departments by code; those departments have to exist for the rows to pass.
+        if ($type === 'sections') {
+            foreach (['101', '102'] as $code) {
+                Department::create(['code' => $code, 'name' => "Parent of sample {$code}", 'short_name' => 'P'.$code]);
+            }
+        }
 
         // The samples as the sheet shows them, with the code changed so they are real rows.
         $records = [];

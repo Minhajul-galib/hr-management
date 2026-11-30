@@ -8,6 +8,7 @@ use Spatie\Permission\Models\Permission;
 use App\Models\User;
 use App\Models\Department;
 use App\Support\AuditPermissions;
+use App\Support\Employees\EmployeePermissions;
 use App\Support\MasterData\MasterDataRegistry;
 use Illuminate\Support\Facades\Hash;
 
@@ -64,7 +65,7 @@ class RolePermissionSeeder extends Seeder
         ];
 
         // পারমিশনগুলো ডাটাবেসে সেভ করা
-        foreach (array_merge($permissions, $workflowPermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names()) as $permission) {
+        foreach (array_merge($permissions, $workflowPermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names(), EmployeePermissions::names()) as $permission) {
             Permission::findOrCreate($permission);
         }
 
@@ -123,6 +124,8 @@ class RolePermissionSeeder extends Seeder
                     'manage units', 'view units', 'create units', 'edit units', 'delete units',
                 ]);
                 $role->givePermissionTo(MasterDataRegistry::permissionNames());
+                // ... and the employee list and its import. NID and salary are ticked per role in Role Management.
+                $role->givePermissionTo(EmployeePermissions::actionNames());
             }
         }
 

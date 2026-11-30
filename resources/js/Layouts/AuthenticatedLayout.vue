@@ -38,6 +38,13 @@ import {
     ShieldAlert,
     ClipboardList,
     FileText,
+    Network,
+    Wallet,
+    Tags,
+    Timer,
+    IdCard,
+    GraduationCap,
+    History,
 } from 'lucide-vue-next';
 
 const showingNavigationDropdown = ref(false);
@@ -49,6 +56,7 @@ const { showSuccess, showError, showWarning, showInfo } = useSweetAlert();
 
 const user = computed(() => page.props.auth.user);
 const userRoles = computed(() => page.props.auth.roles || []);
+const isSuperAdmin = computed(() => userRoles.value.includes('Super System Admin'));
 const userPermissions = computed(() => page.props.auth?.permissions || []);
 const isImpersonating = computed(() => page.props.impersonate?.is_impersonating || false);
 
@@ -204,6 +212,18 @@ const menuGroups = [
         ]
     },
     {
+        // Above Master Data on purpose: the people the master data is for. Its own group, not a Master Data link.
+        name: 'Employee Information',
+        items: [
+            { name: 'Employees', routeName: 'employees.index', permission: ['view employees', 'manage employees'], icon: IdCard },
+            // The "view all" pages: what an employee's file shows one person of, across everyone.
+            { name: 'Employment Info', routeName: 'employee-details.employment', permission: ['view employees', 'manage employees'], icon: Briefcase },
+            { name: 'Family Information', routeName: 'employee-details.family', permission: ['view employees', 'manage employees'], icon: Users },
+            { name: 'Education', routeName: 'employee-details.education', permission: ['view employees', 'manage employees'], icon: GraduationCap },
+            { name: 'Experience', routeName: 'employee-details.experience', permission: ['view employees', 'manage employees'], icon: History },
+        ]
+    },
+    {
         name: 'Master Data',
         items: [
             { name: 'Departments', routeName: 'departments.index', permission: anyOn('departments'), icon: Building },
@@ -214,6 +234,10 @@ const menuGroups = [
             { name: 'Offence Types', routeName: 'offence-types.index', permission: anyOn('offence types'), icon: ShieldAlert },
             { name: 'ACR Templates', routeName: 'acr-templates.index', permission: anyOn('acr templates'), icon: ClipboardList },
             { name: 'Document Types', routeName: 'document-types.index', permission: anyOn('document types'), icon: FileText },
+            { name: 'Sections', routeName: 'sections.index', permission: anyOn('sections'), icon: Network },
+            { name: 'Cost Centers', routeName: 'cost-centers.index', permission: anyOn('cost centers'), icon: Wallet },
+            { name: 'Employee Categories', routeName: 'employee-categories.index', permission: anyOn('employee categories'), icon: Tags },
+            { name: 'Employment Types', routeName: 'employment-types.index', permission: anyOn('employment types'), icon: Timer },
             { name: 'Holidays', routeName: 'calendar.holidays.setup', permission: anyOn('holidays', ['view', 'create', 'edit', 'delete', 'import']), icon: CalendarDays },
         ]
     },
@@ -432,6 +456,7 @@ const getRoute = (name) => {
 
 const SIDEBAR_ROUTE_PREFIX_GROUPS = [
     ['audits.index', 'audits.'],
+    ['employees.index', 'employees.'],
 ];
 
 const isActive = (name) => {
@@ -830,8 +855,8 @@ const isActive = (name) => {
                         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm text-gray-600 dark:text-gray-300">
                             <p>HRIS by the Clifton Group Team.</p>
                             <p class="sm:text-right flex items-center gap-1.5">
-                                Developed by Clifton Group ERP
-                                <Link :href="route('credits')" title="Credits & Acknowledgements" class="inline-flex items-center text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors duration-200">
+                                Developed by RND
+                                <Link v-if="isSuperAdmin" :href="route('credits')" title="Credits & Acknowledgements" class="inline-flex items-center text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors duration-200">
                                     <Info :size="15" />
                                 </Link>
                             </p>

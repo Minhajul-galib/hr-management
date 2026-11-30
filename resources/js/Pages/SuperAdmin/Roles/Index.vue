@@ -18,6 +18,8 @@ const props = defineProps({
     masterData: { type: Array, default: () => [] },
     // Every Compliance system (Internal Audit), same shape as masterData.
     compliance: { type: Array, default: () => [] },
+    // Employee Information: the employee list/import, plus `extras` (NID, salary) that full access does not cover.
+    employeeInformation: { type: Array, default: () => [] },
 });
 
 const showRoleModal = ref(false);
@@ -165,6 +167,8 @@ const permissionRows = (group, setColor) => [
             : { name: `↳ ${label ?? ACTION_LABELS[action]}`, permission, setColor, impliedBy: group.manage },
     ),
     { name: '↳ Full access (manage)', permission: group.manage, setColor },
+    // Ticked on purpose, so full access does not imply them.
+    ...(group.extras ?? []).map(({ permission, label }) => ({ name: `↳ ${label}`, permission, setColor })),
 ];
 
 // Define system features mapping with categories
@@ -180,8 +184,9 @@ const systemFeatures = computed(() => {
             { name: 'Settings', permission: 'manage settings' },
             { name: 'Documentation', permission: 'view documentation' },
         ]},
-        // Same order as the sidebar: Compliance, then Master Data.
+        // Same order as the sidebar: Compliance, Employee Information, then Master Data.
         { category: 'Compliance', items: props.compliance.flatMap((system) => permissionRows(system, 'emerald')) },
+        { category: 'Employee Information', items: props.employeeInformation.flatMap((group) => permissionRows(group, 'purple')) },
         { category: 'Master Data', items: props.masterData.flatMap((master) => permissionRows(master, 'blue')) },
         { category: 'HR & Finance', items: [
             { name: 'Attendance', permission: 'view attendance' },
