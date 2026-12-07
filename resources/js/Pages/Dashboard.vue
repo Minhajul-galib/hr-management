@@ -528,7 +528,7 @@ const formattedCredit = computed(() => {
         </template>
 
         <div class="py-6">
-            <div class="mx-auto max-w-7xl sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px] space-y-6">
+            <div class="px-4 sm:px-6 lg:px-8 space-y-6">
 
                 <!-- Motivational Banner — visible to all roles -->
                 <div class="relative overflow-hidden rounded-xl bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 px-6 py-5 shadow-md">

@@ -9,7 +9,7 @@
  * arrive one page at a time: search, status and paging go back to the server.
  */
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import Modal from '@/Components/Modal.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
@@ -21,8 +21,8 @@ import ImportDialog from '@/Components/MasterData/ImportDialog.vue';
 import ImportResult from '@/Components/MasterData/ImportResult.vue';
 import ImportReview from '@/Components/MasterData/ImportReview.vue';
 import PayScalePanel from '@/Components/MasterData/PayScalePanel.vue';
-import DesignationCategoryPanel from '@/Components/MasterData/DesignationCategoryPanel.vue';
-import { Plus, Pencil, Trash2, Search, X, Download, FileSpreadsheet, RotateCcw } from 'lucide-vue-next';
+import DepartmentSections from '@/Components/MasterData/DepartmentSections.vue';
+import { Plus, Pencil, Trash2, Search, X, Download, FileSpreadsheet, RotateCcw, ListOrdered, Tags, ChevronDown, ChevronRight, LayoutList } from 'lucide-vue-next';
 import { useSweetAlert } from '@/composables/useSweetAlert';
 
 const props = defineProps({
@@ -40,8 +40,8 @@ const props = defineProps({
     importLimits: { type: Object, default: null },
     // Grades & Pay Scales only: the salary formulas grades are paid by.
     payScales: { type: Object, default: null },
-    // Designations only: the categories, each its own ladder: [{ id, name, color, designations_count }].
-    designationCategories: { type: Array, default: null },
+    // Departments only: the master whose records are managed inside each row (Sections): { singular, can, fields }.
+    children: { type: Object, default: null },
     // Showing the Trash instead of the list, and how many records are in it.
     trash: { type: Boolean, default: false },
     trashedCount: { type: Number, default: 0 },
@@ -77,8 +77,12 @@ const serverMode = computed(() => !!props.pagination);
 
 // A `calculations` column stands for one column per salary component (Basic, Gross, House Rent, ...)
 // that any formula has, so the table follows the formulas instead of a fixed list.
+// A master whose records are managed inside each row (Sections, in Departments): each row opens to show them, for
+// someone who may open that master at all. Not in the Trash, where the records are out of use.
+const expandable = computed(() => !!props.children?.can.open && !props.trash);
+
 const tableColumns = computed(() =>
-    props.definition.columns.flatMap((col) =>
+    props.definition.columns.filter((col) => !col.child || expandable.value).flatMap((col) =>
         col.type === 'calculations'
             ? (props.payScales?.titles ?? []).map((title) => ({ key: `calc:${title.key}`, label: title.label, type: 'calculation', title: title.key }))
             : [col],
@@ -194,7 +198,7 @@ const goToPage = (page) => reload({ page });
 const changePerPage = (perPage) => reload({ per_page: perPage, page: 1 });
 
 // The Actions column (edit / delete) is only there when the role may do either.
-const hasActions = computed(() => !!(props.can.edit || props.can.delete));
+const hasActions = computed(() => !!(props.can.edit || props.can.delete || (props.definition.row_link && !props.trash)));
 
 // Export what the list shows: same search and status, every page.
 const exportUrl = computed(() => {
@@ -213,6 +217,16 @@ const selectable = computed(() => !!(props.definition.trash && props.can.delete)
 
 const selected = ref([]);
 const working = ref(false);
+
+// Which rows are open. Kept across a save, so adding a section leaves the department open.
+const expanded = ref({});
+const isOpen = (id) => !!expanded.value[id];
+const toggleOpen = (id) => (expanded.value = { ...expanded.value, [id]: !expanded.value[id] });
+const allOpen = computed(() => filteredRecords.value.length > 0 && filteredRecords.value.every((r) => expanded.value[r.id]));
+const toggleAllOpen = () => {
+    const open = !allOpen.value;
+    expanded.value = Object.fromEntries(filteredRecords.value.map((r) => [r.id, open]));
+};
 
 const allSelected = computed(() => filteredRecords.value.length > 0 && filteredRecords.value.every((r) => selected.value.includes(r.id)));
 const toggleAll = () => {
@@ -410,6 +424,7 @@ watch(
         statusFilter.value = props.query?.status ?? '';
         filters.value = {};
         selected.value = [];
+        expanded.value = {};
         showModal.value = false;
         showImport.value = false;
         review.value = null;
@@ -427,9 +442,36 @@ watch(
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <div class="min-w-0">
                     <h2 class="font-semibold text-xl text-gray-800 dark:text-gray-100 leading-tight">{{ definition.label }}</h2>
-                    <p class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{{ definition.description }}</p>
+                    <p v-if="definition.description" class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{{ definition.description }}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+                    <!-- Departments only: which ladder of job titles each one follows -->
+                    <Link
+                        v-if="definition.key === 'departments' && !trash"
+                        :href="route('departments.ladder-set')"
+                        class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-700 shadow-sm transition duration-150 ease-in-out hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                    >
+                        <Tags :size="16" class="mr-1.5" />
+                        Ladder set
+                    </Link>
+
+                    <!-- Designations only: their two setup pages -->
+                    <template v-if="definition.key === 'designations' && !trash">
+                        <Link
+                            :href="route('designations.level-set')"
+                            class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-700 shadow-sm transition duration-150 ease-in-out hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                        >
+                            <ListOrdered :size="16" class="mr-1.5" />
+                            Level set
+                        </Link>
+                        <Link
+                            :href="route('designations.category-set')"
+                            class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-700 shadow-sm transition duration-150 ease-in-out hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                        >
+                            <Tags :size="16" class="mr-1.5" />
+                            Categories set
+                        </Link>
+                    </template>
                     <SecondaryButton v-if="definition.trash && can.delete" type="button" @click="toggleTrash">
                         <Trash2 :size="16" class="mr-1.5" />
                         {{ trash ? 'Back to List' : `Trash (${number(trashedCount)})` }}
@@ -456,7 +498,7 @@ watch(
         </template>
 
         <div class="py-12">
-            <div class="mx-auto max-w-7xl space-y-6 sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                 <ImportReview
                     v-if="review && definition.import"
                     ref="reviewPanel"
@@ -479,14 +521,6 @@ watch(
                 />
 
                 <PayScalePanel v-if="payScales && !trash" :pay-scales="payScales" :can="can" />
-
-                <DesignationCategoryPanel
-                    v-if="designationCategories && !trash"
-                    :categories="designationCategories"
-                    :can="can"
-                    :filter="filters.designation_category_id"
-                    @filter="(id) => (filters.designation_category_id = id)"
-                />
 
                 <!-- Totals (server-paged masters) -->
                 <div v-if="stats && !trash" class="grid grid-cols-3 gap-4 px-4 sm:px-0">
@@ -585,11 +619,18 @@ watch(
                             </div>
                         </div>
 
+                        <div v-if="expandable && filteredRecords.length" class="mb-2 flex justify-end">
+                            <button type="button" class="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400" @click="toggleAllOpen">
+                                {{ allOpen ? 'Collapse all' : 'Expand all' }} {{ children.label.toLowerCase() }}
+                            </button>
+                        </div>
+
                         <!-- Table -->
                         <div :class="['overflow-x-auto transition-opacity', loading ? 'opacity-50' : '']" :aria-busy="loading">
                             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                                 <thead class="bg-gray-50 dark:bg-gray-900/50">
                                     <tr>
+                                        <th v-if="expandable" class="w-8 px-2 py-3"><span class="sr-only">Open</span></th>
                                         <th v-if="selectable" class="w-8 px-4 py-3 text-left">
                                             <input
                                                 type="checkbox"
@@ -613,7 +654,21 @@ watch(
                                     </tr>
                                 </thead>
                                 <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                                    <tr v-for="record in filteredRecords" :key="record.id">
+                                    <template v-for="record in filteredRecords" :key="record.id">
+                                    <tr>
+                                        <td v-if="expandable" class="w-8 px-2 py-4 text-sm">
+                                            <button
+                                                type="button"
+                                                class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                                                :aria-expanded="isOpen(record.id)"
+                                                :aria-label="`${isOpen(record.id) ? 'Hide' : 'Show'} the ${children.label.toLowerCase()} of ${record[definition.title_key]}`"
+                                                :title="`${isOpen(record.id) ? 'Hide' : 'Show'} ${children.label.toLowerCase()}`"
+                                                @click="toggleOpen(record.id)"
+                                            >
+                                                <ChevronDown v-if="isOpen(record.id)" :size="16" />
+                                                <ChevronRight v-else :size="16" />
+                                            </button>
+                                        </td>
                                         <td v-if="selectable" class="w-8 px-4 py-4 text-sm">
                                             <input
                                                 type="checkbox"
@@ -633,12 +688,15 @@ watch(
                                             ]"
                                             :title="col.muted ? record[col.key] : undefined"
                                         >
-                                            <span
-                                                v-if="col.type === 'badge'"
-                                                :class="['inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', badgeClass(optionFor(col.key, record[col.key])?.color)]"
-                                            >
-                                                {{ optionFor(col.key, record[col.key])?.label ?? record[col.key] }}
-                                            </span>
+                                            <template v-if="col.type === 'badge'">
+                                                <span
+                                                    v-if="record[col.key] !== null && record[col.key] !== ''"
+                                                    :class="['inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', badgeClass(optionFor(col.key, record[col.key])?.color)]"
+                                                >
+                                                    {{ optionFor(col.key, record[col.key])?.label ?? record[col.key] }}
+                                                </span>
+                                                <span v-else class="text-gray-400 dark:text-gray-500">—</span>
+                                            </template>
 
                                             <span
                                                 v-else-if="col.type === 'boolean'"
@@ -648,7 +706,11 @@ watch(
                                             </span>
 
                                             <template v-else-if="col.type === 'count'">
-                                                {{ countOf(record[col.key]) }} {{ col.suffix }}
+                                                <!-- The count of the records inside the row opens it -->
+                                                <button v-if="col.child" type="button" class="text-indigo-600 hover:underline dark:text-indigo-400" @click="toggleOpen(record.id)">
+                                                    {{ countOf(record[col.key]) }} {{ col.suffix }}
+                                                </button>
+                                                <template v-else>{{ countOf(record[col.key]) }} {{ col.suffix }}</template>
                                             </template>
 
                                             <div v-else-if="col.type === 'tags'" class="flex flex-wrap gap-1" :title="tagLabels(record, col.key).join(', ')">
@@ -720,6 +782,15 @@ watch(
                                                     </button>
                                                 </template>
                                                 <template v-else>
+                                                    <!-- A page of the row's own (an ACR template's form designer) -->
+                                                    <Link
+                                                        v-if="definition.row_link"
+                                                        :href="route(definition.row_link.route, record.id)"
+                                                        class="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                                                        :title="`${definition.row_link.label}: ${record[definition.title_key] ?? ''}`"
+                                                    >
+                                                        <LayoutList :size="16" /> {{ definition.row_link.label }}
+                                                    </Link>
                                                     <button
                                                         v-if="can.edit"
                                                         type="button"
@@ -743,8 +814,16 @@ watch(
                                         </td>
                                     </tr>
 
+                                    <!-- What is inside the row: the department's sections -->
+                                    <tr v-if="expandable && isOpen(record.id)" class="bg-gray-50/70 dark:bg-gray-900/30">
+                                        <td :colspan="tableColumns.length + (hasActions ? 1 : 0) + (selectable ? 1 : 0) + 1" class="px-6 py-4">
+                                            <DepartmentSections :department="record" :child="children" :list-params="listParams" />
+                                        </td>
+                                    </tr>
+                                    </template>
+
                                     <tr v-if="filteredRecords.length === 0">
-                                        <td :colspan="tableColumns.length + (hasActions ? 1 : 0) + (selectable ? 1 : 0)" class="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
+                                        <td :colspan="tableColumns.length + (hasActions ? 1 : 0) + (selectable ? 1 : 0) + (expandable ? 1 : 0)" class="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
                                             {{
                                                 trash
                                                     ? records.length === 0 && !search.trim() && !statusFilter ? 'The Trash is empty.' : 'Nothing matches your search.'
@@ -840,7 +919,8 @@ watch(
                                         v-model="form[field.key]"
                                         :class="[inputClass, 'mt-1']"
                                     >
-                                        <option v-if="form[field.key] === '' || form[field.key] === null" value="" disabled>Select...</option>
+                                        <option v-if="!field.required" :value="''">— None —</option>
+                                        <option v-else-if="form[field.key] === '' || form[field.key] === null" value="" disabled>Select...</option>
                                         <option v-for="option in optionsFor(field)" :key="option.value" :value="option.value">
                                             {{ option.label }}
                                         </option>

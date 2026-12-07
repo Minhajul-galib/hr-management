@@ -38,8 +38,12 @@ use Illuminate\Validation\Rule;
  * A master may set `computed`: a closure returning extra values to send with each row (a
  * `list` column shows such a list of names, a `calculations` column becomes one column per
  * calculation title), and `with`: relations to load for them.
- * `pay_scales` / `designation_categories`: the page also lists, adds and edits the salary formulas /
- * designation categories (their own controllers, same permissions as the master).
+ * `pay_scales`: the page also lists, adds and edits the salary formulas (their own controller, same
+ * permissions as the master).
+ * `children` / `hosted_by`: a master whose records belong to another's (Sections belong to Departments) is also managed
+ * inside the owner's page. The owner names it in `children` (its rows then carry the child records, and each row opens to
+ * show them, with add / edit / delete under the CHILD's own permissions); the child names the owner in `hosted_by`, so a
+ * save made from the owner's page (`?return=<owner>`) comes back to it instead of the child's own screen.
  *
  * Uniqueness: every master's `code` (numbers and small letters only, see Code)
  * (or its `import.match` fields) identifies a record, has a unique index in the
@@ -222,6 +226,9 @@ final class MasterDataRegistry
                 'permission' => 'departments',
                 'model' => Department::class,
                 'title_key' => 'name',
+                // Its sections are managed here too: each row opens to show them.
+                'children' => 'sections',
+                'with' => ['sections'],
                 'order' => [['code', 'asc']],
                 'paginate' => ['per_page' => 25, 'search' => ['code', 'name', 'short_name']],
                 'import' => [
@@ -231,11 +238,12 @@ final class MasterDataRegistry
                         'code' => ['department_code', 'dept_code'],
                         'name' => ['name', 'department', 'dept_name'],
                         'short_name' => ['short_form', 'short', 'abbreviation'],
+                        'designation_category_id' => ['designation_category', 'category', 'designation_ladder', 'ladder'],
                         'is_active' => ['status'],
                     ],
                     'examples' => [
-                        ['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR', 'description' => 'Recruitment, payroll and employee relations', 'is_active' => true],
-                        ['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER', 'description' => '', 'is_active' => true],
+                        ['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR', 'designation_category_id' => '', 'description' => 'Recruitment, payroll and employee relations', 'is_active' => true],
+                        ['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER', 'designation_category_id' => '', 'description' => '', 'is_active' => true],
                     ],
                     'warn_duplicates' => ['short_name'],
                 ],
@@ -244,6 +252,9 @@ final class MasterDataRegistry
                     ['key' => 'code', 'label' => 'Code', 'type' => 'text', 'strong' => true],
                     ['key' => 'name', 'label' => 'Department Name', 'type' => 'text'],
                     ['key' => 'short_name', 'label' => 'Short Name', 'type' => 'text'],
+                    ['key' => 'designation_category_id', 'label' => 'Designation Category', 'type' => 'badge'],
+                    // How many sections it has: only for those who may open Sections (`child`).
+                    ['key' => 'sections', 'label' => 'Sections', 'type' => 'count', 'suffix' => 'sections', 'child' => true],
                     ['key' => 'description', 'label' => 'Description', 'type' => 'text', 'muted' => true],
                     self::statusColumn(),
                 ],
@@ -251,6 +262,23 @@ final class MasterDataRegistry
                     self::codeField(),
                     ['key' => 'name', 'label' => 'Department Name', 'type' => 'text', 'required' => true, 'maxlength' => 255, 'placeholder' => 'e.g. Human Resources'],
                     ['key' => 'short_name', 'label' => 'Short Name', 'type' => 'text', 'required' => true, 'uppercase' => true, 'maxlength' => 50, 'placeholder' => 'e.g. HR'],
+                    [
+                        'key' => 'designation_category_id',
+                        'label' => 'Designation Category',
+                        'plural' => 'Designation Categories',
+                        // The sheet's column takes the category's name (Merchandising, ...).
+                        'heading' => 'Designation Category',
+                        'type' => 'select',
+                        'help' => 'The ladder of job titles this department follows. Its employees are counted under this category. Ladders are arranged on Designations > Categories set.',
+                        'lookup' => [
+                            'model' => DesignationCategory::class,
+                            'label' => fn (Model $m) => $m->name,
+                            'code' => 'name',
+                            'order' => 'id',
+                            'page' => 'Designations (Categories set)',
+                            'extra' => fn (Model $m) => ['color' => $m->color()],
+                        ],
+                    ],
                     ['key' => 'description', 'label' => 'Description', 'type' => 'textarea', 'full' => true],
                     self::activeField(),
                 ],
@@ -258,9 +286,23 @@ final class MasterDataRegistry
                     'code' => self::codeRules('departments', $id),
                     'name' => ['required', 'string', 'max:255', self::uniqueName(Department::class, $id, 'Department')],
                     'short_name' => ['required', 'string', 'max:50'],
+                    'designation_category_id' => ['nullable', 'integer', Rule::exists('designation_categories', 'id')],
                     'description' => ['nullable', 'string', 'max:2000'],
                     'is_active' => ['boolean'],
                 ],
+                // Its sections, for the rows to open. Only for those who may open Sections, so the names are not sent to anyone else.
+                'computed' => function (Model $department): array {
+                    $may = auth()->user()?->canAny(self::opening(self::all()['sections'])) ?? false;
+
+                    return ['sections' => $may
+                        ? $department->sections->sortBy('code', SORT_NATURAL)->map(fn (Model $section) => [
+                            'id' => $section->id,
+                            'code' => $section->code,
+                            'name' => $section->name,
+                            'is_active' => (bool) $section->is_active,
+                        ])->values()->all()
+                        : []];
+                },
                 'in_use' => function (Model $department): ?string {
                     $users = $department->users()->count();
                     if ($users) {
@@ -276,33 +318,27 @@ final class MasterDataRegistry
             'designations' => [
                 'label' => 'Designations',
                 'singular' => 'Designation',
-                'description' => 'Job titles, grouped into categories (Merchandising, Machine Operators, ...). Each category is its own ladder: its designations are numbered from 1 on their own, and a lower serial is more senior.',
+                'description' => '', // no text under the page title
                 'permission' => 'designations',
                 'model' => Designation::class,
                 'title_key' => 'title',
-                // By category, then the category's own serial order.
-                'order' => [['designation_category_id', 'asc'], ['serial', 'asc'], ['code', 'asc']],
-                'filters' => ['designation_category_id'],
-                // The page also lists, adds and edits the categories (see DesignationCategoryController).
-                'designation_categories' => true,
+                'order' => [['serial', 'asc'], ['code', 'asc']],
                 'import' => [
                     'match' => 'code',
                     'sheet' => 'Designations',
                     'aliases' => [
                         'code' => ['designation_code'],
                         'title' => ['designation', 'name', 'job_title'],
-                        'designation_category_id' => ['category', 'designation_category', 'type', 'designation_type', 'group'],
                         'serial' => ['serial_no', 'sl', 'order', 'seniority'],
                         'is_active' => ['status'],
                     ],
                     'examples' => [
-                        ['code' => '201', 'title' => 'Managing Director', 'designation_category_id' => 'General', 'serial' => 1, 'is_active' => true],
-                        ['code' => '202', 'title' => 'Senior Executive', 'designation_category_id' => 'General', 'serial' => 12, 'is_active' => true],
+                        ['code' => '201', 'title' => 'Managing Director', 'serial' => 1, 'is_active' => true],
+                        ['code' => '202', 'title' => 'Senior Executive', 'serial' => 12, 'is_active' => true],
                     ],
                     'warn_duplicates' => ['title'],
                 ],
                 'columns' => [
-                    ['key' => 'designation_category_id', 'label' => 'Category', 'type' => 'badge'],
                     ['key' => 'serial', 'label' => 'Serial', 'type' => 'number'],
                     ['key' => 'code', 'label' => 'Code', 'type' => 'text', 'strong' => true],
                     ['key' => 'title', 'label' => 'Title', 'type' => 'text'],
@@ -311,31 +347,12 @@ final class MasterDataRegistry
                 'fields' => [
                     self::codeField(),
                     ['key' => 'title', 'label' => 'Title', 'type' => 'text', 'required' => true],
-                    [
-                        'key' => 'designation_category_id',
-                        'label' => 'Category',
-                        'plural' => 'Categories',
-                        // The sheet's column takes the category's name (Merchandising, ...), so it is called just "Category".
-                        'heading' => 'Category',
-                        'type' => 'select',
-                        'required' => true,
-                        'help' => 'Which kind of designation this is. Categories are set up under Designation Categories on this page.',
-                        'lookup' => [
-                            'model' => DesignationCategory::class,
-                            'label' => fn (Model $m) => $m->name,
-                            'code' => 'name',
-                            'order' => 'id',
-                            'page' => 'Designations (Designation Categories)',
-                            'extra' => fn (Model $m) => ['color' => $m->color()],
-                        ],
-                    ],
-                    ['key' => 'serial', 'label' => 'Serial', 'type' => 'number', 'required' => true, 'default' => 0, 'min' => 0, 'step' => 1, 'help' => 'Seniority order within its category: each category has its own 1, 2, 3 ... Lower is more senior.'],
+                    ['key' => 'serial', 'label' => 'Serial', 'type' => 'number', 'required' => true, 'default' => 0, 'min' => 0, 'step' => 1, 'help' => 'Its place in this master list: 1, 2, 3 ... Lower is more senior. Each category keeps its own order, set by dragging on the Categories set page.'],
                     self::activeField(),
                 ],
                 'rules' => fn (?int $id, array $input) => [
                     'code' => self::codeRules('designations', $id),
                     'title' => ['required', 'string', 'max:255'],
-                    'designation_category_id' => ['required', 'integer', Rule::exists('designation_categories', 'id')],
                     'serial' => ['required', 'integer', 'min:0', 'max:65535'],
                     'is_active' => ['boolean'],
                 ],
@@ -544,48 +561,42 @@ final class MasterDataRegistry
             'acr-templates' => [
                 'label' => 'ACR Templates',
                 'singular' => 'ACR Template',
-                'description' => 'Annual Confidential Report templates: weighted criteria, rating scale and the designations they apply to.',
+                'description' => 'Performance Appraisal (ACR) forms: their parts and items (Design form), the final grade bands over the 100-point total, and the designations they are for.',
                 'permission' => 'acr templates',
                 'model' => AcrTemplate::class,
                 'title_key' => 'name',
                 'order' => [['code', 'asc']],
+                // Each row also opens its form designer (App\Http\Controllers\AcrTemplateDesignController).
+                'row_link' => ['route' => 'acr-templates.design', 'label' => 'Design form'],
                 'columns' => [
                     ['key' => 'code', 'label' => 'Code', 'type' => 'text', 'strong' => true],
                     ['key' => 'name', 'label' => 'Name', 'type' => 'text'],
-                    ['key' => 'criteria', 'label' => 'Criteria', 'type' => 'count', 'suffix' => 'criteria'],
-                    ['key' => 'rating_scale', 'label' => 'Rating Scale', 'type' => 'count', 'suffix' => 'bands'],
+                    ['key' => 'form_summary', 'label' => 'Form', 'type' => 'text'],
+                    ['key' => 'rating_scale', 'label' => 'Final Grades', 'type' => 'count', 'suffix' => 'bands'],
                     ['key' => 'designation_ids', 'label' => 'Applies To', 'type' => 'tags'],
                     self::statusColumn(),
                 ],
+                'computed' => fn (Model $template) => ['form_summary' => $template->summary()],
+                // An ACR keeps a copy of its form, but the template stays the one it was written on.
+                'in_use' => function (Model $template): ?string {
+                    $count = $template->appraisals()->count();
+
+                    return $count ? "{$count} ACR(s) were written on it. Untick Active to stop using it" : null;
+                },
                 'fields' => [
                     self::codeField(),
-                    ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true],
-                    [
-                        'key' => 'criteria',
-                        'label' => 'Criteria & Weights',
-                        'type' => 'repeater',
-                        'full' => true,
-                        'required' => true,
-                        'help' => 'Each criterion carries a weight. Weights must add up to 100.',
-                        'add_label' => 'Add criterion',
-                        'total' => ['key' => 'weight', 'label' => 'Total weight', 'target' => 100],
-                        'item_default' => ['name' => '', 'weight' => ''],
-                        'item_fields' => [
-                            ['key' => 'name', 'label' => 'Criterion', 'type' => 'text', 'placeholder' => 'e.g. Integrity'],
-                            ['key' => 'weight', 'label' => 'Weight', 'type' => 'number', 'min' => 0, 'max' => 100, 'step' => 0.01],
-                        ],
-                    ],
+                    ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g. General Staff (Non Production Head Office)'],
                     [
                         'key' => 'rating_scale',
-                        'label' => 'Rating Scale',
+                        'label' => 'Final Grade Bands',
                         'type' => 'repeater',
                         'full' => true,
                         'required' => true,
-                        'help' => 'Rating bands over the weighted total score (0 to 100). Bands must not overlap.',
-                        'add_label' => 'Add rating',
+                        'help' => 'The final grade from the total points (0 to 100). Bands must not overlap. The parts and items of the form are set on its Design form page; a new template starts as the company\'s paper form.',
+                        'add_label' => 'Add band',
                         'item_default' => ['label' => '', 'min_score' => '', 'max_score' => ''],
                         'item_fields' => [
-                            ['key' => 'label', 'label' => 'Rating', 'type' => 'text', 'placeholder' => 'e.g. Outstanding'],
+                            ['key' => 'label', 'label' => 'Grade', 'type' => 'text', 'placeholder' => 'e.g. A. Excellent'],
                             ['key' => 'min_score', 'label' => 'From', 'type' => 'number', 'min' => 0, 'max' => 100, 'step' => 0.01],
                             ['key' => 'max_score', 'label' => 'To', 'type' => 'number', 'min' => 0, 'max' => 100, 'step' => 0.01],
                         ],
@@ -598,9 +609,8 @@ final class MasterDataRegistry
                         'relation' => 'designations',
                         'lookup' => [
                             'model' => Designation::class,
-                            'label' => fn (Model $m) => "{$m->code} — {$m->title} ({$m->category->name})",
-                            'with' => ['category'],
-                            'order' => ['designation_category_id', 'serial'],
+                            'label' => fn (Model $m) => "{$m->code} — {$m->title}",
+                            'order' => ['serial', 'code'],
                         ],
                     ],
                     self::activeField(),
@@ -608,20 +618,6 @@ final class MasterDataRegistry
                 'rules' => fn (?int $id, array $input) => [
                     'code' => self::codeRules('acr_templates', $id),
                     'name' => ['required', 'string', 'max:255'],
-                    'criteria' => [
-                        'bail', 'required', 'array', 'min:1', 'max:30',
-                        function (string $attribute, mixed $value, \Closure $fail) {
-                            $weights = array_column($value, 'weight');
-                            if (count($weights) !== count($value) || array_filter($weights, fn ($w) => ! is_numeric($w))) {
-                                return; // the per-row rules report the real problem
-                            }
-                            if (abs(array_sum($weights) - 100) > 0.001) {
-                                $fail('The criteria weights must add up to 100 (currently '.round(array_sum($weights), 2).').');
-                            }
-                        },
-                    ],
-                    'criteria.*.name' => ['required', 'string', 'max:255'],
-                    'criteria.*.weight' => ['required', 'numeric', 'gt:0', 'max:100'],
                     'rating_scale' => [
                         'bail', 'required', 'array', 'min:1', 'max:20',
                         function (string $attribute, mixed $value, \Closure $fail) {
@@ -631,7 +627,7 @@ final class MasterDataRegistry
                                     return; // the per-row rules report the real problem
                                 }
                                 if ($band['min_score'] > $band['max_score']) {
-                                    $fail("Rating \"{$band['label']}\": 'From' cannot be higher than 'To'.");
+                                    $fail("Band \"{$band['label']}\": 'From' cannot be higher than 'To'.");
 
                                     return;
                                 }
@@ -640,7 +636,7 @@ final class MasterDataRegistry
                             usort($bands, fn ($a, $b) => $a[0] <=> $b[0]);
                             for ($i = 1; $i < count($bands); $i++) {
                                 if ($bands[$i][0] <= $bands[$i - 1][1]) {
-                                    $fail("The rating bands \"{$bands[$i - 1][2]}\" and \"{$bands[$i][2]}\" overlap.");
+                                    $fail("The grade bands \"{$bands[$i - 1][2]}\" and \"{$bands[$i][2]}\" overlap.");
 
                                     return;
                                 }
@@ -716,6 +712,8 @@ final class MasterDataRegistry
                 'permission' => 'sections',
                 'model' => Section::class,
                 'title_key' => 'name',
+                // Also managed inside the Departments page (see `children`).
+                'hosted_by' => 'departments',
                 'order' => [['department_id', 'asc'], ['code', 'asc']],
                 'filters' => ['department_id'],
                 'import' => [

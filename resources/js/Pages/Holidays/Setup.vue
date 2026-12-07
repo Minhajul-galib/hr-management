@@ -410,7 +410,7 @@ const more = (total, shown) => Math.max(0, total - shown.length);
         </template>
 
         <div class="py-8">
-            <div class="mx-auto max-w-7xl space-y-6 sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                     <!-- Result of the last import -->
                     <section
                         v-if="lastImport"

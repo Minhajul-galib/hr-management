@@ -1,13 +1,19 @@
 <script setup>
 /**
  * One of the "view all" pages behind the Employee Information links (Employment Info, Family Information,
- * Education, Experience): a table across every employee. A row opens that employee's file on the same tab.
+ * Education, Experience, Skills): a table across every employee. A row opens that employee's file on the same tab.
+ *
+ * With `employee` set (the "View all ..." links at the foot of a tab of an employee's file) it shows that ONE
+ * employee's own rows instead, in full: no search, no filters, no Employee column, and the rows do not link
+ * anywhere (they are already on that employee's file). Employment has one row, so it is a card of labelled
+ * values rather than a one-row table.
  */
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
 import Pagination from '@/Components/MasterData/Pagination.vue';
-import { Lock, Search, Users, X } from 'lucide-vue-next';
+import DetailCell from '@/Components/Employees/DetailCell.vue';
+import { ArrowLeft, Lock, Search, Users, X } from 'lucide-vue-next';
 
 const props = defineProps({
     section: { type: String, required: true },
@@ -20,11 +26,14 @@ const props = defineProps({
     filters: { type: Array, default: () => [] },
     searchHint: { type: String, default: 'Search...' },
     identificationHidden: { type: Boolean, default: false },
+    // Set when the page shows one employee's own rows: { id, code, name, department }.
+    employee: { type: Object, default: null },
 });
 
 const number = (n) => Number(n ?? 0).toLocaleString();
-const label = (value) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : '—');
-const dash = (value) => (value === null || value === undefined || value === '' ? '—' : value);
+
+// One employee's page has no Employee column: it is the same person on every row.
+const shownColumns = computed(() => (props.employee ? props.columns.filter((column) => column.type !== 'employee') : props.columns));
 
 const search = ref(props.query.search ?? '');
 const chosen = reactive(Object.fromEntries(props.filters.map((f) => [f.key, props.query[f.key] ?? ''])));
@@ -37,6 +46,9 @@ const reload = (extra = {}) => {
         per_page: props.query.per_page !== props.pagination.per_page_options?.[0] ? props.query.per_page : undefined,
         ...extra,
     };
+
+    // Stay on the same employee's rows while paging.
+    if (props.employee) params.employee = props.employee.id;
 
     router.get(route(`employee-details.${props.section}`), Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null)), {
         preserveState: true,
@@ -64,20 +76,22 @@ const clearFilters = () => {
     for (const key of Object.keys(chosen)) chosen[key] = '';
 };
 
-const badgeClass = {
-    active: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
-    inactive: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-    resigned: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-    terminated: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
-    retired: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
-    permanent: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
-    probation: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-    contract: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
-};
-const plainBadge = 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300';
+// Skills are a part of the Experience & Skills tab; every other page has a tab of its own name.
+const tab = computed(() => (props.section === 'skills' ? 'experience' : props.section));
 
-const fileUrl = (row) => route('employees.show', { employee: row.employee_id, tab: props.section });
-const open = (row) => router.visit(fileUrl(row));
+const fileUrl = (row) => route('employees.show', { employee: row.employee_id, tab: tab.value });
+const open = (row) => {
+    if (!props.employee) router.visit(fileUrl(row));
+};
+
+// The tab of the employee's file that this page is the full version of.
+const personalFile = computed(() => (props.employee ? route('employees.show', { employee: props.employee.id, tab: tab.value }) : null));
+
+// A lower-case name for the empty message: "experience", "family information".
+const what = computed(() => props.title.toLowerCase());
+// "skills" is a plural already: "No skills are recorded", "5 skill records".
+const plural = computed(() => what.value.endsWith('s'));
+const whatOne = computed(() => (plural.value ? what.value.slice(0, -1) : what.value));
 </script>
 
 <template>
@@ -85,17 +99,40 @@ const open = (row) => router.visit(fileUrl(row));
 
     <AuthenticatedLayout>
         <template #header>
-            <div class="min-w-0">
-                <h2 class="text-xl font-semibold leading-tight text-gray-800 dark:text-gray-100">{{ title }}</h2>
-                <p class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{{ description }}</p>
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                    <h2 class="text-xl font-semibold leading-tight text-gray-800 dark:text-gray-100">
+                        {{ title }}<template v-if="employee"> — {{ employee.name }}</template>
+                    </h2>
+                    <p v-if="employee" class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
+                        {{ employee.code }}<template v-if="employee.department"> · {{ employee.department }}</template>
+                    </p>
+                    <p v-else class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{{ description }}</p>
+                </div>
+                <div v-if="employee" class="flex flex-wrap items-center gap-2">
+                    <Link
+                        :href="personalFile"
+                        class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-700 shadow-sm transition duration-150 ease-in-out hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                    >
+                        <ArrowLeft :size="16" class="mr-1.5" />
+                        Back to Personal File
+                    </Link>
+                    <Link
+                        :href="route(`employee-details.${section}`)"
+                        class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-700 shadow-sm transition duration-150 ease-in-out hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                    >
+                        <Users :size="16" class="mr-1.5" />
+                        All employees
+                    </Link>
+                </div>
             </div>
         </template>
 
         <div class="py-12">
-            <div class="mx-auto max-w-7xl space-y-6 sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                 <div class="overflow-hidden bg-white shadow-sm dark:bg-gray-800 sm:rounded-lg">
                     <div class="p-6 text-gray-900 dark:text-gray-100">
-                        <div class="mb-6 flex flex-col justify-between gap-2 md:flex-row md:items-center md:gap-4">
+                        <div v-if="!employee" class="mb-6 flex flex-col justify-between gap-2 md:flex-row md:items-center md:gap-4">
                             <div class="relative w-full md:w-1/3">
                                 <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                                 <input
@@ -129,7 +166,11 @@ const open = (row) => router.visit(fileUrl(row));
 
                         <div v-if="!rows.length" class="flex flex-col items-center py-14 text-center">
                             <Users :size="40" class="text-gray-300 dark:text-gray-600" />
-                            <template v-if="filtered">
+                            <template v-if="employee">
+                                <p class="mt-3 font-medium text-gray-700 dark:text-gray-200">No {{ what }} {{ plural ? 'are' : 'is' }} recorded for {{ employee.name }}.</p>
+                                <Link :href="personalFile" class="mt-2 text-sm text-indigo-600 hover:underline dark:text-indigo-400">Back to the personal file</Link>
+                            </template>
+                            <template v-else-if="filtered">
                                 <p class="mt-3 font-medium text-gray-700 dark:text-gray-200">Nothing matches that.</p>
                                 <button type="button" class="mt-2 text-sm text-indigo-600 hover:underline dark:text-indigo-400" @click="clearFilters">Clear the search and filters</button>
                             </template>
@@ -141,51 +182,50 @@ const open = (row) => router.visit(fileUrl(row));
                             </template>
                         </div>
 
+                        <dl v-else-if="employee && section === 'employment'" class="grid gap-x-8 gap-y-3 sm:grid-cols-2">
+                            <div v-for="column in shownColumns" :key="column.key" class="grid grid-cols-[9rem_1fr] gap-2">
+                                <dt class="text-xs text-gray-500 dark:text-gray-400">{{ column.label }}</dt>
+                                <dd class="break-words text-sm font-medium text-gray-900 dark:text-gray-100">
+                                    <DetailCell :column="column" :row="rows[0]" :identification-hidden="identificationHidden" />
+                                </dd>
+                            </div>
+                        </dl>
+
                         <div v-else class="overflow-x-auto" :class="{ 'opacity-60': loading }">
                             <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700">
                                 <thead>
                                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                                        <th v-for="column in columns" :key="column.key" class="px-3 py-3">{{ column.label }}</th>
+                                        <th v-for="column in shownColumns" :key="column.key" class="px-3 py-3">{{ column.label }}</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                                     <tr
                                         v-for="row in rows"
                                         :key="row.id"
-                                        class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
-                                        tabindex="0"
+                                        :class="employee ? '' : 'cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40'"
+                                        :tabindex="employee ? undefined : 0"
                                         @click="open(row)"
                                         @keydown.enter="open(row)"
                                     >
-                                        <td v-for="column in columns" :key="column.key" :class="['px-3 py-3', column.type === 'nowrap' ? 'whitespace-nowrap' : '']">
+                                        <td v-for="column in shownColumns" :key="column.key" :class="['px-3 py-3', column.type === 'nowrap' ? 'whitespace-nowrap' : '']">
                                             <template v-if="column.type === 'employee'">
                                                 <Link :href="fileUrl(row)" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" @click.stop>
                                                     {{ row.employee.name }}
                                                 </Link>
                                                 <p class="text-xs text-gray-500 dark:text-gray-400">{{ row.employee.code }}<template v-if="row.employee.department"> · {{ row.employee.department }}</template></p>
                                             </template>
-                                            <span v-else-if="column.type === 'badge'">
-                                                <span v-if="row[column.key]" :class="['inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', badgeClass[row[column.key]] ?? plainBadge]">{{ label(row[column.key]) }}</span>
-                                                <template v-else>—</template>
-                                            </span>
-                                            <span v-else-if="column.type === 'nominee'">
-                                                <span v-if="row[column.key]" class="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">{{ row[column.key] }}</span>
-                                                <template v-else>—</template>
-                                            </span>
-                                            <span v-else-if="column.type === 'restricted'">
-                                                <span v-if="identificationHidden" class="inline-flex items-center gap-1 text-gray-400"><Lock :size="12" /> Restricted</span>
-                                                <template v-else>{{ dash(row[column.key]) }}</template>
-                                            </span>
-                                            <span v-else-if="column.type === 'strong'" class="font-medium">{{ dash(row[column.key]) }}</span>
-                                            <template v-else>{{ dash(row[column.key]) }}</template>
+                                            <DetailCell v-else :column="column" :row="row" :identification-hidden="identificationHidden" />
                                         </td>
                                     </tr>
                                 </tbody>
                             </table>
                         </div>
 
-                        <p v-if="rows.length" class="mt-3 text-xs text-gray-500 dark:text-gray-400">Click a row to open that employee's file.</p>
-                        <Pagination class="mt-4" :pagination="pagination" :disabled="loading" @page="goToPage" @per-page="changePerPage" />
+                        <p v-if="rows.length && !employee" class="mt-3 text-xs text-gray-500 dark:text-gray-400">Click a row to open that employee's file.</p>
+                        <p v-else-if="rows.length && section !== 'employment'" class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+                            {{ number(pagination.total) }} {{ whatOne }} record{{ pagination.total === 1 ? '' : 's' }} for {{ employee.name }}.
+                        </p>
+                        <Pagination v-if="!employee || pagination.last_page > 1" class="mt-4" :pagination="pagination" :disabled="loading" @page="goToPage" @per-page="changePerPage" />
                     </div>
                 </div>
             </div>

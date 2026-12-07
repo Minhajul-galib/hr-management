@@ -33,9 +33,9 @@ class EmployeeDetailsTest extends TestCase
     {
         parent::setUp();
 
-        $this->hr = Department::create(['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR']);
+        $this->hr = Department::create(['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR', 'designation_category_id' => $this->designationCategory()->id]);
         $this->merch = Department::create(['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER']);
-        $designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
+        $designation = Designation::create(['code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
 
         $this->rashed = Employee::create(['employee_code' => 'E1', 'full_name' => 'Md. Rashedul Islam', 'department_id' => $this->hr->id, 'designation_id' => $designation->id, 'joining_date' => '2025-01-25', 'status' => 'active', 'employment_nature' => 'permanent']);
         $this->fatema = Employee::create(['employee_code' => 'E2', 'full_name' => 'Fatema Akter', 'department_id' => $this->merch->id, 'joining_date' => '2024-03-01', 'status' => 'resigned']);
@@ -207,6 +207,86 @@ class EmployeeDetailsTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->has('rows', 32));
     }
 
+    // ----- one employee's own rows (the "View all ..." links on their file) -----------------------------------
+
+    public function test_with_an_employee_each_page_shows_only_that_employees_rows(): void
+    {
+        $user = $this->userWith('view employees');
+        $of = fn (string $section, Employee $e) => $this->rows($user, $section, ['employee' => $e->id]);
+
+        // Rashed has two family members, Fatema one: each sees only their own.
+        $this->assertSame(['Sultana Islam', 'Ayan Islam'], array_column($of('family', $this->rashed), 'name'));
+        $this->assertSame(['Abdul Akter'], array_column($of('family', $this->fatema), 'name'));
+        $this->assertSame(['MBA'], array_column($of('education', $this->rashed), 'degree'));
+        $this->assertSame(['XYZ Group'], array_column($of('experience', $this->fatema), 'organization'));
+
+        // Employment is one row: the employee's own.
+        $this->assertSame(['E1'], array_column(array_column($of('employment', $this->rashed), 'employee'), 'code'));
+    }
+
+    public function test_the_page_says_whose_rows_they_are_and_leaves_out_search_and_filters(): void
+    {
+        $this->actingAs($this->userWith('view employees'))
+            ->get(route('employee-details.family', ['employee' => $this->rashed->id, 'search' => 'nothing-matches', 'relation' => 'father']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Employees/Details')
+                ->where('employee', ['id' => $this->rashed->id, 'code' => 'E1', 'name' => 'Md. Rashedul Islam', 'department' => 'Human Resources'])
+                ->where('filters', [])
+                ->where('query.search', '')
+                ->where('query.relation', '')
+                // The search and the filter that would have emptied the list are not applied.
+                ->has('rows', 2));
+    }
+
+    public function test_the_all_employees_page_names_nobody(): void
+    {
+        $this->actingAs($this->userWith('view employees'))->get(route('employee-details.family'))
+            ->assertInertia(fn (Assert $page) => $page->where('employee', null)->has('rows', 3)->has('filters', 2));
+    }
+
+    public function test_an_employee_page_keeps_its_rows_together_unless_asked_for_less(): void
+    {
+        foreach (range(1, 30) as $i) {
+            $this->rashed->educations()->create(['degree' => "Course {$i}"]);
+        }
+        $user = $this->userWith('view employees');
+
+        // 31 degrees, all on one page (the everyone page would stop at 25).
+        $this->actingAs($user)->get(route('employee-details.education', ['employee' => $this->rashed->id]))
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 31)->where('pagination.total', 31)->where('pagination.last_page', 1));
+        $this->actingAs($user)->get(route('employee-details.education', ['employee' => $this->rashed->id, 'per_page' => 25]))
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 25)->where('pagination.last_page', 2));
+    }
+
+    public function test_an_employee_that_is_not_there_or_in_the_trash_is_not_found(): void
+    {
+        $user = $this->userWith('view employees');
+
+        $this->actingAs($user)->get(route('employee-details.experience', ['employee' => 99999]))->assertNotFound();
+
+        $this->fatema->delete();
+        $this->actingAs($user)->get(route('employee-details.experience', ['employee' => $this->fatema->id]))->assertNotFound();
+
+        // Something that is not an id is no employee at all: the page is the everyone page.
+        $this->actingAs($user)->get(route('employee-details.experience', ['employee' => 'abc']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('employee', null));
+    }
+
+    public function test_an_employee_page_still_needs_view_employees_and_still_hides_family_nid(): void
+    {
+        $query = ['employee' => $this->rashed->id];
+
+        $this->get(route('employee-details.family', $query))->assertRedirect(route('login'));
+        $this->actingAs($this->userWith('view dashboard'))->get(route('employee-details.family', $query))->assertForbidden();
+
+        // Without `view employee identification` the family's NID is never in the page, scoped or not.
+        $without = $this->rows($this->userWith('view employees'), 'family', $query);
+        $this->assertSame([null, null], array_column($without, 'nid_no'));
+        $with = $this->rows($this->userWith('view employees', EmployeePermissions::IDENTIFICATION), 'family', $query);
+        $this->assertSame(['1999999999', null], array_column($with, 'nid_no'));
+    }
+
     // ----- the employee's file opens on the matching tab ---------------------------------------------------
 
     public function test_a_file_opens_on_the_tab_a_view_all_page_links_to(): void
@@ -217,6 +297,22 @@ class EmployeeDetailsTest extends TestCase
         $this->actingAs($user)->get(route('employees.show', ['employee' => $this->rashed->id, 'tab' => 'education']))
             ->assertInertia(fn (Assert $page) => $page->where('tab', 'education'));
         $this->actingAs($user)->get(route('employees.show', ['employee' => $this->rashed->id, 'tab' => 'bogus']))
-            ->assertInertia(fn (Assert $page) => $page->where('tab', 'personal'));
+            ->assertInertia(fn (Assert $page) => $page->where('tab', 'personal')->where('focus', null));
+    }
+
+    public function test_family_is_a_part_of_the_personal_tab_and_a_link_to_it_scrolls_there(): void
+    {
+        $user = $this->userWith('view employees');
+
+        // There is no Family & Nominee tab any more: the section is on the Personal Information tab.
+        $this->actingAs($user)->get(route('employees.show', ['employee' => $this->rashed->id, 'tab' => 'family']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('tab', 'personal')
+                ->where('focus', 'family')
+                // The family is still sent: the Personal tab shows it.
+                ->has('employee.family', 2));
+
+        $this->actingAs($user)->get(route('employees.show', $this->rashed))
+            ->assertInertia(fn (Assert $page) => $page->where('tab', 'personal')->where('focus', null));
     }
 }

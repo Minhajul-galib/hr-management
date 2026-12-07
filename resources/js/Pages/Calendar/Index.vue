@@ -523,7 +523,7 @@ watch(() => props.events, (newEvents) => {
         </template>
 
         <div class="py-6">
-            <div class="mx-auto max-w-7xl sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="px-4 sm:px-6 lg:px-8">
                 <div class="flex gap-6">
                     <!-- Calendar Section (Left) -->
                     <div class="flex-1 rounded-lg shadow-sm">

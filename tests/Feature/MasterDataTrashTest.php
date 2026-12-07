@@ -51,14 +51,13 @@ class MasterDataTrashTest extends TestCase
     {
         return match ($key) {
             'departments' => ['code' => "90{$n}", 'name' => "Department {$n}", 'short_name' => "D{$n}", 'is_active' => true],
-            'designations' => ['designation_category_id' => $this->designationCategory()->id, 'code' => "20{$n}", 'title' => "Title {$n}", 'serial' => $n, 'is_active' => true],
+            'designations' => ['code' => "20{$n}", 'title' => "Title {$n}", 'serial' => $n, 'is_active' => true],
             'grades' => ['code' => "30{$n}", 'type' => Grade::GROUP_MALE, 'pay_scale_id' => PayScale::firstWhere('name', 'Group')->id, 'is_active' => true],
             'leave-types' => ['code' => "100{$n}", 'name' => "Leave {$n}", 'is_paid' => true, 'entitlement_days' => 10, 'accrual' => 'yearly', 'carry_forward' => false, 'attachment_required' => false, 'is_active' => true],
             'offence-types' => ['code' => "50{$n}", 'name' => "Offence {$n}", 'severity' => 'minor', 'is_active' => true],
             'acr-templates' => ['code' => "70{$n}", 'name' => "ACR {$n}",
-                'criteria' => [['name' => 'Integrity', 'weight' => 60], ['name' => 'Punctuality', 'weight' => 40]],
                 'rating_scale' => [['label' => 'Poor', 'min_score' => 0, 'max_score' => 49.99], ['label' => 'Good', 'min_score' => 50, 'max_score' => 100]],
-                'designation_ids' => [Designation::firstOrCreate(['code' => 'md'], ['designation_category_id' => $this->designationCategory()->id, 'title' => 'Managing Director', 'serial' => 1])->id],
+                'designation_ids' => [Designation::firstOrCreate(['code' => 'md'], ['title' => 'Managing Director', 'serial' => 1])->id],
                 'is_active' => true],
             'document-types' => ['code' => "60{$n}", 'name' => "Document {$n}", 'module' => 'employee_profile', 'is_mandatory' => true, 'is_active' => true],
             'sections' => ['code' => "71{$n}", 'name' => "Section {$n}", 'department_id' => Department::firstOrCreate(['code' => 'd9'], ['name' => 'Section Parent', 'short_name' => 'SP'])->id, 'is_active' => true],
@@ -276,7 +275,7 @@ class MasterDataTrashTest extends TestCase
 
     // ----- the formulas and categories on the same pages ---------------------------------------
 
-    public function test_a_grade_in_the_trash_still_holds_its_formula_and_a_designation_its_category(): void
+    public function test_a_grade_in_the_trash_still_holds_its_formula(): void
     {
         $user = $this->userWith('manage grades', 'manage designations');
         $formula = PayScale::firstWhere('name', 'Group');
@@ -286,13 +285,30 @@ class MasterDataTrashTest extends TestCase
         $this->actingAs($user)->delete(route('grades.pay-scales.destroy', $formula))
             ->assertSessionHas('error', fn ($m) => str_contains($m, '1 of them in the Trash'));
         $this->assertNotNull(PayScale::find($formula->id));
+    }
 
+    public function test_a_designation_in_the_trash_keeps_its_place_in_a_category(): void
+    {
+        $user = $this->userWith('manage designations');
         $category = DesignationCategory::create(['name' => 'Operators']);
-        $designation = Designation::create(['designation_category_id' => $category->id, 'code' => '811', 'title' => 'Operator', 'serial' => 1]);
-        $designation->delete();
+        $operator = Designation::create(['code' => '811', 'title' => 'Operator', 'serial' => 1]);
+        $helper = Designation::create(['code' => '812', 'title' => 'Helper', 'serial' => 2]);
+        $category->designations()->attach([$operator->id => ['serial' => 1], $helper->id => ['serial' => 2]]);
 
-        $this->actingAs($user)->delete(route('designations.categories.destroy', $category))
-            ->assertSessionHas('error', fn ($m) => str_contains($m, '1 of them in the Trash'));
-        $this->assertNotNull(DesignationCategory::find($category->id));
+        $operator->delete();
+
+        // It is not on the Categories set page while it is in the Trash, so a later drag
+        // of the others says nothing about it and must not drop it.
+        $this->actingAs($user)->from(route('designations.category-set'))
+            ->put(route('designations.categories.arrange', $category), ['designation_ids' => [$helper->id]])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(['812'], $category->fresh()->designations()->pluck('code')->all());
+        $this->assertDatabaseHas('designation_category_designation', [
+            'designation_category_id' => $category->id, 'designation_id' => $operator->id,
+        ]);
+
+        $operator->restore();
+        $this->assertSame(['811', '812'], $category->fresh()->designations()->pluck('code')->sort()->values()->all());
     }
 }

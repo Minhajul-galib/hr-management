@@ -603,7 +603,7 @@ const statusConfig = {
         </template>
 
         <div class="py-8">
-            <div class="mx-auto max-w-7xl sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="px-4 sm:px-6 lg:px-8">
                 <!-- Task Board -->
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden dark:bg-gray-800 dark:border-gray-700">
                     <div class="p-6">

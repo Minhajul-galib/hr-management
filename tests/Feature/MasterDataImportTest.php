@@ -551,7 +551,7 @@ class MasterDataImportTest extends TestCase
     public function test_a_zero_is_exported_as_a_zero_not_an_empty_cell_and_imports_back_unchanged(): void
     {
         // Each of these is a legitimate 0: a serial and a number of leave days.
-        \App\Models\Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '201', 'title' => 'Chairman', 'serial' => 0]);
+        \App\Models\Designation::create(['code' => '201', 'title' => 'Chairman', 'serial' => 0]);
         LeaveType::create(['code' => '403', 'name' => 'Unpaid Leave', 'entitlement_days' => 0, 'accrual' => 'none', 'is_paid' => false]);
 
         foreach ([

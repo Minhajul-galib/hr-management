@@ -46,7 +46,7 @@ const submit = () => {
         </template>
 
         <div class="py-12">
-            <div class="mx-auto max-w-7xl sm:px-4 lg:px-4">
+            <div class="px-4 sm:px-6 lg:px-8">
                 <div v-if="!canCreate" class="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg p-6 text-center">
                     <div class="text-red-500 mb-4">
                         <svg class="mx-auto h-12 w-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">

@@ -106,7 +106,7 @@ const statCards = computed(() => [
         </template>
 
         <div class="py-8">
-            <div class="mx-auto max-w-7xl space-y-6 px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                 <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
                     <div
                         v-for="card in statCards"

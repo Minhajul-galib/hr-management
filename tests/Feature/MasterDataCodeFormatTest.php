@@ -169,7 +169,7 @@ class MasterDataCodeFormatTest extends TestCase
     public function test_old_codes_are_converted_in_every_master_table(): void
     {
         DB::table('departments')->insert(['name' => 'Human Resources', 'short_name' => 'HR', 'code' => 'D001', 'is_active' => true]);
-        DB::table('designations')->insert(['designation_category_id' => $this->designationCategory()->id, 'code' => 'SR-EXEC', 'title' => 'Senior Executive', 'serial' => 1, 'is_active' => true]);
+        DB::table('designations')->insert(['code' => 'SR-EXEC', 'title' => 'Senior Executive', 'serial' => 1, 'is_active' => true]);
         DB::table('leave_types')->insert(['code' => 'CL', 'name' => 'Casual Leave']);
         DB::table('offence_types')->insert(['code' => 'THEFT', 'name' => 'Theft', 'severity' => 'gross']);
         DB::table('document_types')->insert(['code' => 'NATIONAL_ID', 'name' => 'National ID', 'module' => 'employee_profile']);

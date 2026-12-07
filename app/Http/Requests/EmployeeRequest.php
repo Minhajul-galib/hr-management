@@ -4,6 +4,8 @@ namespace App\Http\Requests;
 
 use App\Models\Employee;
 use App\Models\EmployeeFamilyMember;
+use App\Models\EmployeeLifeCycle;
+use App\Models\EmployeeSkill;
 use App\Support\Employees\EmployeeImporter;
 use App\Support\Employees\EmployeePermissions;
 use Closure;
@@ -40,6 +42,8 @@ class EmployeeRequest extends FormRequest
         'family' => ['name', 'occupation', 'mobile', 'nid_no', 'date_of_birth', 'is_nominee', 'nominee_share'],
         'education' => ['degree', 'institution', 'board_university', 'passing_year', 'result', 'result_scale'],
         'experience' => ['organization', 'designation', 'from_date', 'to_date', 'leaving_reason'],
+        'skills' => ['name', 'achieved_year', 'level'],
+        'life_cycle' => ['from_date', 'to_date', 'designation_id', 'department_id', 'section_id', 'unit_id', 'grade_id', 'ended_by', 'remarks'],
     ];
 
     public function authorize(): bool
@@ -133,6 +137,27 @@ class EmployeeRequest extends FormRequest
             'experience.*.from_date' => ['nullable', ...$date],
             'experience.*.to_date' => ['nullable', ...$date],
             'experience.*.leaving_reason' => $short(),
+
+            // A skill: its name, the year it was achieved (not in the future) and the level reached.
+            'skills' => ['nullable', 'array', 'max:50'],
+            'skills.*.id' => ['nullable', 'integer', $own('employee_skills')],
+            'skills.*.name' => ['required', 'string', 'max:255'],
+            'skills.*.achieved_year' => ['nullable', 'integer', 'between:1900,'.now()->year],
+            'skills.*.level' => ['nullable', Rule::in(EmployeeSkill::LEVELS)],
+
+            // The stages that have ended. The stage the employee is in now is made from their own post, so a
+            // stage here is over: it has both dates, and the end is not in the future.
+            'life_cycle' => ['nullable', 'array', 'max:30'],
+            'life_cycle.*.id' => ['nullable', 'integer', $own('employee_life_cycles')],
+            'life_cycle.*.from_date' => ['required', ...$date],
+            'life_cycle.*.to_date' => ['required', ...$date, 'before_or_equal:today'],
+            'life_cycle.*.ended_by' => ['nullable', Rule::in(EmployeeLifeCycle::ENDED_BY)],
+            'life_cycle.*.remarks' => $short(),
+            'life_cycle.*.designation_id' => $this->stageMaster('designations', 'designation_id'),
+            'life_cycle.*.department_id' => $this->stageMaster('departments', 'department_id'),
+            'life_cycle.*.section_id' => $this->stageMaster('sections', 'section_id'),
+            'life_cycle.*.unit_id' => $this->stageMaster('units', 'unit_id'),
+            'life_cycle.*.grade_id' => $this->stageMaster('grades', 'grade_id'),
         ];
 
         foreach (self::MASTERS as $field => [$table, $required]) {
@@ -199,6 +224,16 @@ class EmployeeRequest extends FormRequest
             'experience.*.from_date' => 'from date',
             'experience.*.to_date' => 'to date',
             'experience.*.leaving_reason' => 'leaving reason',
+            'skills.*.name' => 'skill name',
+            'skills.*.achieved_year' => 'achieved year',
+            'life_cycle.*.from_date' => 'from date',
+            'life_cycle.*.to_date' => 'to date',
+            'life_cycle.*.ended_by' => 'ended by',
+            'life_cycle.*.designation_id' => 'designation',
+            'life_cycle.*.department_id' => 'department',
+            'life_cycle.*.section_id' => 'section',
+            'life_cycle.*.unit_id' => 'unit',
+            'life_cycle.*.grade_id' => 'grade',
         ];
     }
 
@@ -210,10 +245,17 @@ class EmployeeRequest extends FormRequest
             'family.*.relation.in' => 'Choose a relation from the list.',
             'family.*.nominee_share.between' => 'The nominee share must be from 0 to 100.',
             'education.*.result_scale.between' => 'The result scale must be from 0 to 99.99, e.g. 4 or 5.',
+            'skills.*.achieved_year.between' => 'The achieved year must be from 1900 to this year ('.now()->year.').',
+            'skills.*.achieved_year.integer' => 'The achieved year must be a year, e.g. '.now()->year.'.',
+            'skills.*.level.in' => 'Choose a level from the list.',
         ];
 
-        foreach (['date_of_birth', 'joining_date', 'confirmation_date', 'family.*.date_of_birth', 'experience.*.from_date', 'experience.*.to_date'] as $field) {
+        foreach (['date_of_birth', 'joining_date', 'confirmation_date', 'family.*.date_of_birth', 'experience.*.from_date', 'experience.*.to_date', 'life_cycle.*.from_date', 'life_cycle.*.to_date'] as $field) {
             $messages["{$field}.date_format"] = 'Choose a valid date.';
+        }
+        $messages['life_cycle.*.to_date.before_or_equal'] = 'A finished stage cannot end in the future. The stage the employee is in now is filled in from their current post.';
+        foreach (['designation_id', 'department_id', 'section_id', 'unit_id', 'grade_id'] as $field) {
+            $messages["life_cycle.*.{$field}.integer"] = 'Choose one of the listed options.';
         }
         foreach ([...array_keys(self::MASTERS), 'reporting_to_id'] as $field) {
             $messages["{$field}.integer"] = 'Choose one of the listed options.';
@@ -238,6 +280,30 @@ class EmployeeRequest extends FormRequest
             'integer',
             function (string $attribute, mixed $value, Closure $fail) use ($table, $current) {
                 if ((int) $value !== $current && ! DB::table($table)->where('id', $value)->whereNull('deleted_at')->exists()) {
+                    $fail('Choose one of the listed options.');
+                }
+            },
+        ];
+    }
+
+    /**
+     * A link to a master record from one stage of the life cycle: optional, and not in the Trash, unless it is
+     * the very record that stage already has (a stage keeps a post that was trashed later).
+     *
+     * @return list<mixed>
+     */
+    private function stageMaster(string $table, string $column): array
+    {
+        return [
+            'bail', 'nullable', 'integer',
+            function (string $attribute, mixed $value, Closure $fail) use ($table, $column) {
+                $row = (int) (explode('.', $attribute)[1] ?? -1);
+                $stageId = (int) $this->input("life_cycle.{$row}.id");
+                $saved = $stageId > 0 && $this->employee()
+                    ? DB::table('employee_life_cycles')->where('id', $stageId)->where('employee_id', $this->employee()->id)->value($column)
+                    : null;
+
+                if ((int) $value !== (int) $saved && ! DB::table($table)->where('id', $value)->whereNull('deleted_at')->exists()) {
                     $fail('Choose one of the listed options.');
                 }
             },
@@ -299,6 +365,22 @@ class EmployeeRequest extends FormRequest
             }
         }
 
+        // One skill is listed once: "Excel" twice would only repeat itself ("excel" is the same skill).
+        $seen = [];
+        foreach (array_values((array) $this->input('skills', [])) as $i => $row) {
+            $name = mb_strtolower(trim((string) ($row['name'] ?? '')));
+            if ($name === '' || $errors->has("skills.{$i}.name")) {
+                continue;
+            }
+            if (isset($seen[$name])) {
+                $validator->errors()->add("skills.{$i}.name", 'This skill is already in the list (skill '.$seen[$name].'). Change that one instead.');
+            } else {
+                $seen[$name] = $i + 1;
+            }
+        }
+
+        $this->checkStages($validator);
+
         // The nominees' shares are parts of one whole.
         $total = 0.0;
         foreach ((array) $this->input('family', []) as $row) {
@@ -308,6 +390,54 @@ class EmployeeRequest extends FormRequest
         }
         if ($total > 100.0 && ! $errors->has('family')) {
             $validator->errors()->add('family', 'The nominees\' shares add up to '.rtrim(rtrim(number_format($total, 2, '.', ''), '0'), '.').'%. They cannot be more than 100%.');
+        }
+    }
+
+    /**
+     * The stages of the life cycle: each starts on or before it ends, none starts before the person joined, a
+     * section is one of its own department, and no two overlap (a person holds one post at a time).
+     */
+    private function checkStages(Validator $validator): void
+    {
+        $errors = $validator->errors();
+        $joined = $this->input('joining_date');
+        $rows = array_values((array) $this->input('life_cycle', []));
+        $dated = [];
+
+        foreach ($rows as $i => $row) {
+            $from = $row['from_date'] ?? null;
+            $to = $row['to_date'] ?? null;
+            $clean = $from && $to && ! $errors->has("life_cycle.{$i}.from_date") && ! $errors->has("life_cycle.{$i}.to_date");
+
+            if ($clean && $to < $from) {
+                $validator->errors()->add("life_cycle.{$i}.to_date", 'The to date is before the from date.');
+                $clean = false;
+            }
+            if ($from && $joined && ! $errors->has("life_cycle.{$i}.from_date") && ! $errors->has('joining_date') && $from < $joined) {
+                $validator->errors()->add("life_cycle.{$i}.from_date", 'This stage starts before the joining date. The life cycle begins when the employee joined.');
+            }
+            if ($clean) {
+                $dated[$i] = [$from, $to];
+            }
+
+            $section = (int) ($row['section_id'] ?? 0);
+            $department = (int) ($row['department_id'] ?? 0);
+            if ($section > 0 && $department > 0 && ! $errors->has("life_cycle.{$i}.section_id") && ! $errors->has("life_cycle.{$i}.department_id")) {
+                $owner = DB::table('sections')->where('id', $section)->value('department_id');
+                if ($owner !== null && (int) $owner !== $department) {
+                    $validator->errors()->add("life_cycle.{$i}.section_id", 'This section belongs to another department. Choose one of this department.');
+                }
+            }
+        }
+
+        // Oldest first, then each against the one before it.
+        uasort($dated, fn (array $a, array $b) => strcmp($a[0], $b[0]));
+        $previous = null;
+        foreach ($dated as $i => [$from, $to]) {
+            if ($previous !== null && $from <= $previous && ! $validator->errors()->has("life_cycle.{$i}.from_date")) {
+                $validator->errors()->add("life_cycle.{$i}.from_date", 'This stage overlaps another one. A person holds one post at a time, so each stage starts after the one before it ended.');
+            }
+            $previous = max($previous ?? $to, $to);
         }
     }
 

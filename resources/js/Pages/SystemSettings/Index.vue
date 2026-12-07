@@ -6,7 +6,7 @@ import PrimaryButton from '@/Components/PrimaryButton.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import InputError from '@/Components/InputError.vue';
 import TextInput from '@/Components/TextInput.vue';
-import { Settings, Upload, Image as ImageIcon, Globe } from 'lucide-vue-next';
+import { Settings, Upload, Image as ImageIcon, Globe, IdCard } from 'lucide-vue-next';
 import { useSweetAlert } from '@/composables/useSweetAlert';
 
 const { showSuccess, showError, showLoading, closeLoading } = useSweetAlert();
@@ -21,6 +21,7 @@ const form = useForm({
     site_email: props.currentSettings.site_email || '',
     site_phone: props.currentSettings.site_phone || '',
     site_address: props.currentSettings.site_address || '',
+    employee_life_cycle_label: props.currentSettings.employee_life_cycle_label || '',
     site_logo_light: null,
     site_logo_dark: null,
     site_favicon: null,
@@ -247,6 +248,31 @@ const submit = () => {
                                     ></textarea>
                                     <InputError :message="form.errors.site_address" class="mt-2" />
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- Employee Information -->
+                        <div class="mb-8">
+                            <div class="flex items-center gap-2 mb-4 pb-2 border-b dark:border-gray-700">
+                                <IdCard class="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                                <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Employee Information</h3>
+                            </div>
+
+                            <div class="max-w-xl">
+                                <InputLabel for="employee_life_cycle_label" value="Life cycle label" />
+                                <TextInput
+                                    id="employee_life_cycle_label"
+                                    v-model="form.employee_life_cycle_label"
+                                    type="text"
+                                    maxlength="60"
+                                    class="mt-1 block w-full"
+                                    placeholder="Clifton Life Cycle"
+                                />
+                                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                    What an employee's file calls the history after joining the company (promotions, transfers and the stage they are in now).
+                                    Experience is the other history: where they worked before joining. Leave it empty to use "Clifton Life Cycle".
+                                </p>
+                                <InputError :message="form.errors.employee_life_cycle_label" class="mt-2" />
                             </div>
                         </div>
 

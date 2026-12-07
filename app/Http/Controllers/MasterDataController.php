@@ -77,16 +77,13 @@ class MasterDataController extends Controller
             // Showing the Trash instead of the list, and how much is in it (the button says so).
             'trash' => $trash,
             'trashedCount' => $this->trashedCount($definition),
+            // A master whose records are managed inside this page too (Sections, in Departments): null for the others.
+            'children' => $this->children($definition),
         ];
 
         // Grades & Pay Scales: each company's salary formulas.
         if (! empty($definition['pay_scales'])) {
             $props['payScales'] = GradePayScaleController::overview();
-        }
-
-        // Designations: the categories (Merchandising, Machine Operators, ...) each have their own ladder.
-        if (! empty($definition['designation_categories'])) {
-            $props['designationCategories'] = DesignationCategoryController::overview();
         }
 
         if (! isset($definition['paginate'])) {
@@ -136,7 +133,7 @@ class MasterDataController extends Controller
         $data = $this->validated($request, $definition, null);
         DB::transaction(fn () => $this->persist($definition, new $definition['model'], $data));
 
-        return redirect()->route("{$type}.index", $this->listParams($request))
+        return $this->backToList($request, $type)
             ->with('success', "{$definition['singular']} created successfully.");
     }
 
@@ -150,7 +147,7 @@ class MasterDataController extends Controller
         $data = $this->validated($request, $definition, $model->getKey());
         DB::transaction(fn () => $this->persist($definition, $model, $data));
 
-        return redirect()->route("{$type}.index", $this->listParams($request))
+        return $this->backToList($request, $type)
             ->with('success', "{$definition['singular']} updated successfully.");
     }
 
@@ -164,7 +161,7 @@ class MasterDataController extends Controller
 
         $reason = isset($definition['in_use']) ? $definition['in_use']($model) : null;
         if ($reason) {
-            return redirect()->route("{$type}.index", $this->listParams($request))->with(
+            return $this->backToList($request, $type)->with(
                 'error',
                 "This {$definition['singular']} cannot be deleted because {$reason}. Mark it inactive instead.",
             );
@@ -172,7 +169,7 @@ class MasterDataController extends Controller
 
         $model->delete(); // to the Trash
 
-        return redirect()->route("{$type}.index", $this->listParams($request))
+        return $this->backToList($request, $type)
             ->with('success', "{$definition['singular']} moved to Trash.");
     }
 
@@ -504,6 +501,54 @@ class MasterDataController extends Controller
     }
 
     /**
+     * The list a save goes back to. Normally the master's own; a master that is also managed inside another's page
+     * (Sections inside Departments, `hosted_by`) is sent back to that page when the save was made from it
+     * (`?return=departments`). Only the master's own host counts: anything else in `return` is ignored.
+     */
+    private function backToList(Request $request, string $type): RedirectResponse
+    {
+        $host = $this->definition($type)['hosted_by'] ?? null;
+        if ($host !== null && $request->query('return') === $host) {
+            $type = $host;
+        }
+
+        return redirect()->route("{$type}.index", $this->listParams($request));
+    }
+
+    /**
+     * What the person may do with the master whose records this page manages too (Sections, in Departments), and the
+     * wording its form needs. `open` is any permission on it at all: without that the page shows no sections.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function children(array $definition): ?array
+    {
+        $key = $definition['children'] ?? null;
+        $child = $key ? MasterDataRegistry::find($key) : null;
+        if ($child === null) {
+            return null;
+        }
+
+        $user = auth()->user();
+        $may = fn (string $action) => (bool) $user?->canAny(MasterDataRegistry::allowing($child['permission'], $action));
+
+        return [
+            'key' => $key,
+            'label' => $child['label'],
+            'singular' => $child['singular'],
+            'can' => [
+                'open' => (bool) $user?->canAny(MasterDataRegistry::opening($child)),
+                'create' => $may('create'),
+                'edit' => $may('edit'),
+                'delete' => $may('delete'),
+            ],
+            // The code and the name are asked for in the page's own small form.
+            'fields' => collect($child['fields'])->whereIn('key', ['code', 'name'])
+                ->map(fn (array $f) => Arr::only($f, ['key', 'label', 'help', 'placeholder', 'maxlength']))->values()->all(),
+        ];
+    }
+
+    /**
      * The list position (search, status, page size, page) to come back to after a
      * change. The page sends it on the request URL; anything else is dropped.
      *
@@ -587,6 +632,9 @@ class MasterDataController extends Controller
                 $request->merge([$field['key'] => strtoupper(trim($value))]);
             } elseif (! empty($field['lowercase'])) {
                 $request->merge([$field['key'] => Code::normalise($value)]);
+            } elseif ($field['type'] === 'select' && empty($field['required']) && $value === '') {
+                // "None" on an optional dropdown: nothing chosen, not an empty string.
+                $request->merge([$field['key'] => null]);
             }
         }
 
@@ -686,6 +734,8 @@ class MasterDataController extends Controller
             'trash' => $this->supportsTrash($definition),
             'import' => isset($definition['import']) ? MasterDataImporter::describe($definition) : null,
             'fields' => array_map(fn ($f) => Arr::except($f, ['lookup', 'relation']), $definition['fields']),
+            // A page of its own each row opens (an ACR template's form designer): { route, label }.
+            'row_link' => $definition['row_link'] ?? null,
         ];
     }
 }

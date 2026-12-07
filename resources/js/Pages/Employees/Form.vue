@@ -20,6 +20,8 @@ const props = defineProps({
     reportingTo: { type: Object, default: null },
     options: { type: Object, required: true },
     enums: { type: Object, required: true },
+    // The company's own name for the history after joining ("Clifton Life Cycle" unless renamed in System Settings).
+    lifeCycleLabel: { type: String, default: 'Clifton Life Cycle' },
     can: { type: Object, required: true },
 });
 
@@ -30,7 +32,7 @@ let rowKey = 0;
 const withKey = (row) => ({ ...row, _key: ++rowKey });
 
 const start = JSON.parse(JSON.stringify(props.initial));
-for (const list of ['family', 'education', 'experience']) {
+for (const list of ['family', 'education', 'experience', 'skills', 'life_cycle']) {
     start[list] = start[list].map(withKey);
 }
 const form = useForm(start);
@@ -42,8 +44,11 @@ const maritalStatuses = words(props.enums.maritalStatuses);
 const natures = words(props.enums.natures);
 const statuses = words(props.enums.statuses);
 const relations = words(props.enums.relations);
+const endedBy = words(props.enums.endedBy);
+const skillLevels = words(props.enums.skillLevels);
 
 const today = new Date().toISOString().slice(0, 10);
+const thisYear = new Date().getFullYear();
 const error = (path) => form.errors[path] ?? null;
 const errorCount = computed(() => Object.keys(form.errors).length);
 
@@ -52,11 +57,35 @@ const errorCount = computed(() => Object.keys(form.errors).length);
 // A section belongs to one department: only that department's are offered, and changing the department
 // forgets a section that is no longer in it.
 const sections = computed(() => props.options.sections.filter((section) => section.department_id === form.department_id));
+
+// A department follows one ladder of job titles (its designation category, set on Departments). Once a
+// department is chosen, only that ladder's designations are offered, in the ladder's own order. A
+// department with no ladder offers the whole master list, and an employee already saved with a
+// designation outside the ladder keeps it until the department is changed.
+const ladder = computed(
+    () => props.options.departments.find((department) => department.id === form.department_id)?.designation_category_id ?? null,
+);
+
+const designations = computed(() => {
+    if (ladder.value === null) return props.options.designations;
+
+    const inLadder = props.options.designations
+        .filter((designation) => designation.ladders?.[ladder.value] !== undefined)
+        .sort((a, b) => a.ladders[ladder.value] - b.ladders[ladder.value]);
+
+    const saved = props.options.designations.find((d) => d.id === form.designation_id);
+    return saved && !inLadder.some((d) => d.id === saved.id) ? [saved, ...inLadder] : inLadder;
+});
+
 watch(
     () => form.department_id,
     () => {
         if (form.section_id !== '' && !sections.value.some((section) => section.id === form.section_id)) {
             form.section_id = '';
+        }
+        // The new department may follow another ladder, which this job title is not on.
+        if (form.designation_id !== '' && !designations.value.some((designation) => designation.id === form.designation_id)) {
+            form.designation_id = '';
         }
     },
 );
@@ -106,6 +135,21 @@ const addFamily = () =>
     );
 const addEducation = () => form.education.push(withKey({ id: null, degree: '', institution: '', board_university: '', passing_year: '', result: '', result_scale: '' }));
 const addExperience = () => form.experience.push(withKey({ id: null, organization: '', designation: '', from_date: '', to_date: '', leaving_reason: '' }));
+const addSkill = () => form.skills.push(withKey({ id: null, name: '', achieved_year: '', level: '' }));
+const addStage = () =>
+    form.life_cycle.push(
+        withKey({ id: null, from_date: '', to_date: '', designation_id: '', department_id: '', section_id: '', unit_id: '', grade_id: '', ended_by: '', remarks: '' }),
+    );
+
+// A stage's section is one of its own department, as for the employee: only that department's are offered,
+// and choosing another department forgets a section that is not in it.
+const stageSections = (stage) => props.options.sections.filter((section) => section.department_id === stage.department_id);
+const setStageDepartment = (stage, department) => {
+    stage.department_id = department;
+    if (stage.section_id !== '' && !stageSections(stage).some((section) => section.id === stage.section_id)) {
+        stage.section_id = '';
+    }
+};
 
 // The messages are kept by row number, so after a row goes the old ones of that list would point at the wrong row.
 const removeRow = (list, index) => {
@@ -176,7 +220,7 @@ const removeButton = 'inline-flex items-center gap-1 text-xs font-medium text-re
         </template>
 
         <div class="py-8">
-            <form class="mx-auto max-w-7xl space-y-6 px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]" novalidate @submit.prevent="submit">
+            <form class="space-y-6 px-4 sm:px-6 lg:px-8" novalidate @submit.prevent="submit">
                 <div v-if="errorCount" class="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300" role="alert">
                     Nothing was saved. {{ errorCount === 1 ? 'One box needs' : `${errorCount} boxes need` }} your attention: they are marked in red below.
                 </div>
@@ -210,8 +254,16 @@ const removeButton = 'inline-flex items-center gap-1 text-xs font-medium text-re
                 <section :class="card">
                     <h3 :class="cardTitle">2. Employment Information</h3>
                     <div :class="grid">
-                        <EmployeeField v-model="form.designation_id" label="Designation" type="select" required :options="options.designations" :error="error('designation_id')" />
                         <EmployeeField v-model="form.department_id" label="Department" type="select" required :options="options.departments" :error="error('department_id')" />
+                        <EmployeeField
+                            v-model="form.designation_id"
+                            label="Designation"
+                            type="select"
+                            required
+                            :options="designations"
+                            :empty-label="ladder !== null && !designations.length ? 'This department\'s ladder has no designation yet' : '— Select —'"
+                            :error="error('designation_id')"
+                        />
                         <EmployeeField
                             v-model="form.section_id"
                             label="Section"
@@ -384,6 +436,78 @@ const removeButton = 'inline-flex items-center gap-1 text-xs font-medium text-re
                         </div>
                     </div>
                     <button type="button" :class="[addButton, 'mt-4']" @click="addExperience"><Plus :size="16" /> Add employer</button>
+                </section>
+
+                <!-- 8. Skills -->
+                <section :class="card">
+                    <h3 :class="cardTitle">8. Skills</h3>
+                    <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">What the employee is good at: the skill, the year it was achieved and the level reached.</p>
+                    <p v-if="error('skills')" class="mb-3 text-sm text-red-600 dark:text-red-400" data-field-error>{{ error('skills') }}</p>
+                    <p v-if="!form.skills.length" class="mb-3 text-sm text-gray-500 dark:text-gray-400">No skill added yet.</p>
+
+                    <div class="space-y-4">
+                        <div v-for="(row, i) in form.skills" :key="row._key" :class="rowCard">
+                            <div class="mb-3 flex items-center justify-between">
+                                <p class="text-sm font-medium text-gray-700 dark:text-gray-200">Skill {{ i + 1 }}</p>
+                                <button type="button" :class="removeButton" @click="removeRow('skills', i)"><Trash2 :size="14" /> Remove</button>
+                            </div>
+                            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                <EmployeeField v-model="row.name" label="Skill Name" required :maxlength="255" placeholder="e.g. Microsoft Excel" :error="error(`skills.${i}.name`)" />
+                                <EmployeeField v-model="row.achieved_year" label="Achieved Year" type="number" :min="1900" :max="thisYear" :error="error(`skills.${i}.achieved_year`)" />
+                                <EmployeeField v-model="row.level" label="Level" type="select" :options="skillLevels" empty-label="— Select level —" :error="error(`skills.${i}.level`)" />
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" :class="[addButton, 'mt-4']" @click="addSkill"><Plus :size="16" /> Add skill</button>
+                </section>
+
+                <!-- 9. Life cycle: after joining -->
+                <section :class="card">
+                    <h3 :class="cardTitle">9. {{ lifeCycleLabel }}</h3>
+                    <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+                        What happened <strong class="font-semibold">after joining</strong> the company: the earlier posts that have ended. The post the employee holds now
+                        is filled in by itself from section 2 (it starts the day after the last stage here ended, or at the joining date), so do not add it. Experience
+                        (section 7) is where they worked before joining.
+                    </p>
+                    <p v-if="error('life_cycle')" class="mb-3 text-sm text-red-600 dark:text-red-400" data-field-error>{{ error('life_cycle') }}</p>
+                    <p v-if="!form.life_cycle.length" class="mb-3 text-sm text-gray-500 dark:text-gray-400">No earlier stage added yet. The current stage is shown on the file.</p>
+
+                    <div class="space-y-4">
+                        <div v-for="(row, i) in form.life_cycle" :key="row._key" :class="rowCard">
+                            <div class="mb-3 flex items-center justify-between">
+                                <p class="text-sm font-medium text-gray-700 dark:text-gray-200">Stage {{ i + 1 }}</p>
+                                <button type="button" :class="removeButton" @click="removeRow('life_cycle', i)"><Trash2 :size="14" /> Remove</button>
+                            </div>
+                            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                <EmployeeField v-model="row.from_date" label="From" type="date" required :error="error(`life_cycle.${i}.from_date`)" />
+                                <EmployeeField v-model="row.to_date" label="To" type="date" required :max="today" :error="error(`life_cycle.${i}.to_date`)" />
+                                <EmployeeField v-model="row.ended_by" label="Ended by" type="select" :options="endedBy" empty-label="— How it ended —" :error="error(`life_cycle.${i}.ended_by`)" />
+                                <EmployeeField v-model="row.designation_id" label="Designation" type="select" :options="options.designations" :error="error(`life_cycle.${i}.designation_id`)" />
+                                <EmployeeField
+                                    :model-value="row.department_id"
+                                    label="Department"
+                                    type="select"
+                                    :options="options.departments"
+                                    :error="error(`life_cycle.${i}.department_id`)"
+                                    @update:model-value="setStageDepartment(row, $event)"
+                                />
+                                <EmployeeField
+                                    v-model="row.section_id"
+                                    label="Section"
+                                    type="select"
+                                    :options="stageSections(row)"
+                                    :empty-label="row.department_id === '' ? 'Choose the department first' : stageSections(row).length ? '— Select —' : 'This department has no section'"
+                                    :error="error(`life_cycle.${i}.section_id`)"
+                                />
+                                <EmployeeField v-model="row.unit_id" label="Unit / Branch" type="select" :options="options.units" :error="error(`life_cycle.${i}.unit_id`)" />
+                                <EmployeeField v-model="row.grade_id" label="Grade" type="select" :options="options.grades" :error="error(`life_cycle.${i}.grade_id`)" />
+                                <div class="sm:col-span-2 lg:col-span-3">
+                                    <EmployeeField v-model="row.remarks" label="Remarks" :maxlength="255" placeholder="e.g. Performance based" :error="error(`life_cycle.${i}.remarks`)" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" :class="[addButton, 'mt-4']" @click="addStage"><Plus :size="16" /> Add stage</button>
                 </section>
 
                 <!-- Save -->

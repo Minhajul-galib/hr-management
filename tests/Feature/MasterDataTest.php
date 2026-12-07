@@ -91,7 +91,7 @@ class MasterDataTest extends TestCase
     public function test_view_only_users_can_list_but_not_change(): void
     {
         $viewer = $this->userWith(['view designations']);
-        $designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '101', 'title' => 'Managing Director', 'serial' => 1]);
+        $designation = Designation::create(['code' => '101', 'title' => 'Managing Director', 'serial' => 1]);
 
         $this->actingAs($viewer)->get(route('designations.index'))
             ->assertOk()
@@ -101,8 +101,8 @@ class MasterDataTest extends TestCase
                 ->where('can', ['create' => false, 'edit' => false, 'delete' => false, 'import' => false, 'export' => false])
                 ->has('records', 1));
 
-        $this->actingAs($viewer)->post(route('designations.store'), ['designation_category_id' => $this->designationCategory()->id, 'code' => '999', 'title' => 'X', 'serial' => 1])->assertForbidden();
-        $this->actingAs($viewer)->put(route('designations.update', $designation), ['designation_category_id' => $this->designationCategory()->id, 'code' => '999', 'title' => 'X', 'serial' => 1])->assertForbidden();
+        $this->actingAs($viewer)->post(route('designations.store'), ['code' => '999', 'title' => 'X', 'serial' => 1])->assertForbidden();
+        $this->actingAs($viewer)->put(route('designations.update', $designation), ['code' => '999', 'title' => 'X', 'serial' => 1])->assertForbidden();
         $this->actingAs($viewer)->delete(route('designations.destroy', $designation))->assertForbidden();
 
         $this->assertDatabaseHas('designations', ['id' => $designation->id, 'code' => '101']);
@@ -124,10 +124,6 @@ class MasterDataTest extends TestCase
     public function test_a_manager_can_create_update_and_delete(string $key, string $permission, array $payload, string $model, array $expected): void
     {
         $user = $this->manager($permission);
-
-        if ($key === 'designations') {
-            $payload['designation_category_id'] = $this->designationCategory()->id;
-        }
 
         $this->actingAs($user)->post(route("{$key}.store"), $payload)
             ->assertRedirect(route("{$key}.index"))
@@ -152,9 +148,9 @@ class MasterDataTest extends TestCase
     public function test_codes_are_stored_in_small_letters_and_must_be_unique_regardless_of_case(): void
     {
         $user = $this->manager('designations');
-        Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '201a', 'title' => 'General Manager', 'serial' => 3]);
+        Designation::create(['code' => '201a', 'title' => 'General Manager', 'serial' => 3]);
 
-        $this->actingAs($user)->post(route('designations.store'), ['designation_category_id' => $this->designationCategory()->id, 'code' => '201A', 'title' => 'Another', 'serial' => 4])
+        $this->actingAs($user)->post(route('designations.store'), ['code' => '201A', 'title' => 'Another', 'serial' => 4])
             ->assertSessionHasErrors('code');
 
         $this->assertSame(1, Designation::count());
@@ -163,7 +159,7 @@ class MasterDataTest extends TestCase
     public function test_capitals_and_spaces_around_a_code_are_tidied_before_it_is_saved(): void
     {
         $this->actingAs($this->manager('designations'))
-            ->post(route('designations.store'), ['designation_category_id' => $this->designationCategory()->id, 'code' => '  GM101  ', 'title' => 'General Manager', 'serial' => 1])
+            ->post(route('designations.store'), ['code' => '  GM101  ', 'title' => 'General Manager', 'serial' => 1])
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('designations', ['code' => 'gm101']);
@@ -188,7 +184,7 @@ class MasterDataTest extends TestCase
     public function test_codes_must_be_numbers_and_small_letters_with_at_least_one_number(string $code): void
     {
         $this->actingAs($this->manager('designations'))
-            ->post(route('designations.store'), ['designation_category_id' => $this->designationCategory()->id, 'code' => $code, 'title' => 'X', 'serial' => 1])
+            ->post(route('designations.store'), ['code' => $code, 'title' => 'X', 'serial' => 1])
             ->assertSessionHasErrors('code');
 
         $this->assertSame(0, Designation::count());
@@ -210,7 +206,7 @@ class MasterDataTest extends TestCase
     public function test_valid_codes_are_accepted(string $code): void
     {
         $this->actingAs($this->manager('designations'))
-            ->post(route('designations.store'), ['designation_category_id' => $this->designationCategory()->id, 'code' => $code, 'title' => 'X', 'serial' => 1])
+            ->post(route('designations.store'), ['code' => $code, 'title' => 'X', 'serial' => 1])
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('designations', ['code' => $code]);
@@ -234,9 +230,9 @@ class MasterDataTest extends TestCase
     public function test_updating_a_record_may_keep_its_own_code(): void
     {
         $user = $this->manager('designations');
-        $designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '201', 'title' => 'General Manager', 'serial' => 3]);
+        $designation = Designation::create(['code' => '201', 'title' => 'General Manager', 'serial' => 3]);
 
-        $this->actingAs($user)->put(route('designations.update', $designation), ['designation_category_id' => $this->designationCategory()->id, 'code' => '201', 'title' => 'GM Operations', 'serial' => 3])
+        $this->actingAs($user)->put(route('designations.update', $designation), ['code' => '201', 'title' => 'GM Operations', 'serial' => 3])
             ->assertSessionHasNoErrors();
 
         $this->assertSame('GM Operations', $designation->fresh()->title);
@@ -245,7 +241,7 @@ class MasterDataTest extends TestCase
     public function test_update_of_a_missing_record_is_404(): void
     {
         $this->actingAs($this->manager('designations'))
-            ->put(route('designations.update', 999), ['designation_category_id' => $this->designationCategory()->id, 'code' => '999', 'title' => 'X', 'serial' => 1])
+            ->put(route('designations.update', 999), ['code' => '999', 'title' => 'X', 'serial' => 1])
             ->assertNotFound();
     }
 
@@ -804,10 +800,6 @@ class MasterDataTest extends TestCase
         return array_merge([
             'code' => '701',
             'name' => 'Manager ACR',
-            'criteria' => [
-                ['name' => 'Integrity', 'weight' => 60],
-                ['name' => 'Punctuality', 'weight' => 40],
-            ],
             'rating_scale' => [
                 ['label' => 'Outstanding', 'min_score' => 80, 'max_score' => 100],
                 ['label' => 'Good', 'min_score' => 50, 'max_score' => 79.99],
@@ -819,29 +811,19 @@ class MasterDataTest extends TestCase
 
     public function test_an_acr_template_links_its_designations(): void
     {
-        $gm = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '201', 'title' => 'General Manager', 'serial' => 1]);
-        $agm = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '202', 'title' => 'Asst. General Manager', 'serial' => 2]);
+        $gm = Designation::create(['code' => '201', 'title' => 'General Manager', 'serial' => 1]);
+        $agm = Designation::create(['code' => '202', 'title' => 'Asst. General Manager', 'serial' => 2]);
 
         $this->actingAs($this->manager('acr templates'))
             ->post(route('acr-templates.store'), $this->acrPayload(['designation_ids' => [$gm->id, $agm->id]]))
             ->assertSessionHasNoErrors();
 
         $template = AcrTemplate::first();
-        $this->assertCount(2, $template->criteria);
+        // A new template starts as the company's paper form: 2 parts, 17 items, 100 points.
+        $this->assertCount(2, $template->parts);
+        $this->assertSame('100 points', substr($template->summary(), -10));
         $this->assertCount(3, $template->rating_scale);
         $this->assertEqualsCanonicalizing([$gm->id, $agm->id], $template->designations->pluck('id')->all());
-    }
-
-    public function test_acr_criteria_weights_must_total_100(): void
-    {
-        $this->actingAs($this->manager('acr templates'))
-            ->post(route('acr-templates.store'), $this->acrPayload(['criteria' => [
-                ['name' => 'Integrity', 'weight' => 60],
-                ['name' => 'Punctuality', 'weight' => 30],
-            ]]))
-            ->assertSessionHasErrors('criteria');
-
-        $this->assertSame(0, AcrTemplate::count());
     }
 
     public function test_acr_rating_bands_must_not_overlap(): void
@@ -863,23 +845,23 @@ class MasterDataTest extends TestCase
             ->assertSessionHasErrors('rating_scale');
     }
 
-    public function test_acr_needs_at_least_one_criterion_and_one_rating(): void
+    public function test_acr_needs_at_least_one_rating_band(): void
     {
         $this->actingAs($this->manager('acr templates'))
-            ->post(route('acr-templates.store'), $this->acrPayload(['criteria' => [], 'rating_scale' => []]))
-            ->assertSessionHasErrors(['criteria', 'rating_scale']);
+            ->post(route('acr-templates.store'), $this->acrPayload(['rating_scale' => []]))
+            ->assertSessionHasErrors('rating_scale');
     }
 
     public function test_malformed_acr_input_is_rejected_without_a_server_error(): void
     {
         $this->actingAs($this->manager('acr templates'))
-            ->post(route('acr-templates.store'), $this->acrPayload(['criteria' => 'nope', 'rating_scale' => 'nope']))
-            ->assertSessionHasErrors(['criteria', 'rating_scale']);
+            ->post(route('acr-templates.store'), $this->acrPayload(['rating_scale' => 'nope']))
+            ->assertSessionHasErrors('rating_scale');
     }
 
     public function test_a_designation_used_by_an_acr_template_cannot_be_deleted(): void
     {
-        $designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '201', 'title' => 'General Manager', 'serial' => 1]);
+        $designation = Designation::create(['code' => '201', 'title' => 'General Manager', 'serial' => 1]);
         AcrTemplate::create($this->acrPayload())->designations()->attach($designation);
 
         $this->actingAs($this->manager('designations'))
@@ -925,14 +907,14 @@ class MasterDataTest extends TestCase
 
     public function test_the_index_orders_designations_by_serial_and_exposes_lookups(): void
     {
-        Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '902', 'title' => 'Junior', 'serial' => 9]);
-        Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '901', 'title' => 'Senior', 'serial' => 1]);
+        Designation::create(['code' => '902', 'title' => 'Junior', 'serial' => 9]);
+        Designation::create(['code' => '901', 'title' => 'Senior', 'serial' => 1]);
 
         $this->actingAs($this->manager('acr templates'))->get(route('acr-templates.index'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('MasterData/Index')
-                ->where('lookups.designation_ids.0.label', '901 — Senior (General)')
-                ->where('lookups.designation_ids.1.label', '902 — Junior (General)'));
+                ->where('lookups.designation_ids.0.label', '901 — Senior')
+                ->where('lookups.designation_ids.1.label', '902 — Junior'));
 
         $this->actingAs($this->manager('designations'))->get(route('designations.index'))
             ->assertInertia(fn (Assert $page) => $page

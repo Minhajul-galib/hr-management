@@ -24,6 +24,7 @@ import {
     Settings,
     ChevronLeft,
     ChevronRight,
+    ChevronDown,
     Sun,
     Moon,
     Monitor,
@@ -32,6 +33,7 @@ import {
     Info,
     CalendarDays,
     ClipboardCheck,
+    BadgeCheck,
     Briefcase,
     Layers,
     CalendarOff,
@@ -45,6 +47,7 @@ import {
     IdCard,
     GraduationCap,
     History,
+    Award,
 } from 'lucide-vue-next';
 
 const showingNavigationDropdown = ref(false);
@@ -213,14 +216,26 @@ const menuGroups = [
     },
     {
         // Above Master Data on purpose: the people the master data is for. Its own group, not a Master Data link.
+        // One accordion parent, "Employees": every other link of this module lives as a sub-link beneath it.
         name: 'Employee Information',
+        hideTitle: true,
         items: [
-            { name: 'Employees', routeName: 'employees.index', permission: ['view employees', 'manage employees'], icon: IdCard },
-            // The "view all" pages: what an employee's file shows one person of, across everyone.
-            { name: 'Employment Info', routeName: 'employee-details.employment', permission: ['view employees', 'manage employees'], icon: Briefcase },
-            { name: 'Family Information', routeName: 'employee-details.family', permission: ['view employees', 'manage employees'], icon: Users },
-            { name: 'Education', routeName: 'employee-details.education', permission: ['view employees', 'manage employees'], icon: GraduationCap },
-            { name: 'Experience', routeName: 'employee-details.experience', permission: ['view employees', 'manage employees'], icon: History },
+            {
+                name: 'Employees',
+                routeName: 'employees.index',
+                permission: ['view employees', 'manage employees'],
+                icon: IdCard,
+                children: [
+                    // The "view all" pages: what an employee's file shows one person of, across everyone.
+                    { name: 'Employment Info', routeName: 'employee-details.employment', permission: ['view employees', 'manage employees'], icon: Briefcase },
+                    { name: 'Family Information', routeName: 'employee-details.family', permission: ['view employees', 'manage employees'], icon: Users },
+                    { name: 'Education', routeName: 'employee-details.education', permission: ['view employees', 'manage employees'], icon: GraduationCap },
+                    { name: 'Experience', routeName: 'employee-details.experience', permission: ['view employees', 'manage employees'], icon: History },
+                    { name: 'Skills', routeName: 'employee-details.skills', permission: ['view employees', 'manage employees'], icon: Award },
+                    // ACR (Performance Appraisal): any ACR permission opens it (App\Support\Acr\AcrPermissions).
+                    { name: 'ACR (Appraisal)', routeName: 'acr.index', permission: ['view acr', 'appraise acr', 'approve acr', 'delete acr', 'reopen acr', 'acr all departments', 'manage acr'], icon: BadgeCheck },
+                ]
+            },
         ]
     },
     {
@@ -259,6 +274,25 @@ const menuGroups = [
 // Helper to check if a group has any accessible items
 const hasAccessToGroup = (group) => {
     return group.items.some(item => hasAccessTo(item));
+};
+
+// Sidebar accordion: an item with `children` expands/collapses like an accordion toggle.
+// It starts open when one of its sub-links is the current page, so the sidebar opens on where you are.
+const openMenus = ref({});
+
+const hasChildren = (item) => Array.isArray(item.children) && item.children.some((child) => hasAccessTo(child));
+
+const hasActiveChild = (item) => Array.isArray(item.children)
+    && item.children.some((child) => hasAccessTo(child) && isActive(child.routeName));
+
+const isMenuOpen = (item) => {
+    const key = item.routeName || item.name;
+    return openMenus.value[key] !== undefined ? openMenus.value[key] : hasActiveChild(item);
+};
+
+const toggleMenu = (item) => {
+    const key = item.routeName || item.name;
+    openMenus.value[key] = !isMenuOpen(item);
 };
 
 // Toggle sidebar collapse
@@ -457,6 +491,10 @@ const getRoute = (name) => {
 const SIDEBAR_ROUTE_PREFIX_GROUPS = [
     ['audits.index', 'audits.'],
     ['employees.index', 'employees.'],
+    ['designations.index', 'designations.'],
+    ['departments.index', 'departments.'],
+    ['acr.index', 'acr.'],
+    ['acr-templates.index', 'acr-templates.'],
 ];
 
 const isActive = (name) => {
@@ -573,7 +611,86 @@ const isActive = (name) => {
                                     <div class="space-y-1">
                                         <template v-for="(item, iIndex) in group.items" :key="iIndex">
                                             <div v-if="hasAccessTo(item)" class="relative group">
+                                                <!-- Accordion parent: has sub-links -->
+                                                <template v-if="hasChildren(item)">
+                                                    <div
+                                                        :class="[
+                                                            isActive(item.routeName)
+                                                                ? 'bg-blue-50 dark:bg-blue-900/50 border-r-2 border-blue-700 dark:border-blue-400'
+                                                                : 'hover:bg-gray-50 dark:hover:bg-gray-700',
+                                                            'group flex items-center rounded-l-md transition-colors duration-200 sidebar-menu-item'
+                                                        ]"
+                                                    >
+                                                        <Link
+                                                            :href="getRoute(item.routeName)"
+                                                            :class="[
+                                                                isActive(item.routeName)
+                                                                    ? 'text-blue-700 dark:text-blue-300'
+                                                                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100',
+                                                                'flex flex-1 min-w-0 items-center py-2 text-sm font-medium',
+                                                                sidebarCollapsed ? 'px-2 justify-center' : 'px-3'
+                                                            ]"
+                                                        >
+                                                            <component
+                                                                :is="item.icon"
+                                                                :size="20"
+                                                                :class="[
+                                                                    'flex-shrink-0 sidebar-icon',
+                                                                    sidebarCollapsed ? '' : 'mr-3',
+                                                                    isActive(item.routeName) ? 'text-blue-700 dark:text-blue-300' : 'text-gray-400 dark:text-gray-500 group-hover:text-gray-500 dark:group-hover:text-gray-400'
+                                                                ]"
+                                                            />
+                                                            <span
+                                                                :class="[
+                                                                    'transition-all duration-300 sidebar-text',
+                                                                    sidebarCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'
+                                                                ]"
+                                                            >
+                                                                {{ item.name }}
+                                                            </span>
+                                                        </Link>
+                                                        <button
+                                                            v-if="!sidebarCollapsed"
+                                                            type="button"
+                                                            @click="toggleMenu(item)"
+                                                            :aria-expanded="isMenuOpen(item)"
+                                                            :title="isMenuOpen(item) ? 'Collapse' : 'Expand'"
+                                                            class="px-2 py-2 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+                                                        >
+                                                            <ChevronDown
+                                                                :size="16"
+                                                                class="transition-transform duration-200"
+                                                                :class="isMenuOpen(item) ? 'rotate-180' : ''"
+                                                            />
+                                                        </button>
+                                                    </div>
+
+                                                    <div
+                                                        v-show="isMenuOpen(item) && !sidebarCollapsed"
+                                                        class="mt-1 ml-5 space-y-0.5 border-l border-gray-200 dark:border-gray-700 pl-2"
+                                                    >
+                                                        <template v-for="(child, cIndex) in item.children" :key="cIndex">
+                                                            <Link
+                                                                v-if="hasAccessTo(child)"
+                                                                :href="getRoute(child.routeName)"
+                                                                :class="[
+                                                                    isActive(child.routeName)
+                                                                        ? 'bg-blue-50 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300'
+                                                                        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100',
+                                                                    'flex items-center rounded-l-md py-1.5 text-[13px] font-medium transition-colors duration-200',
+                                                                    sidebarCollapsed ? 'px-2 justify-center' : 'px-3'
+                                                                ]"
+                                                            >
+                                                                <component :is="child.icon" :size="16" :class="['flex-shrink-0', sidebarCollapsed ? '' : 'mr-2.5']" />
+                                                                <span>{{ child.name }}</span>
+                                                            </Link>
+                                                        </template>
+                                                    </div>
+                                                </template>
+
+                                                <!-- Plain link: no sub-links -->
                                                 <Link
+                                                    v-else
                                                     :href="getRoute(item.routeName)"
                                                     :class="[
                                                         isActive(item.routeName)
@@ -798,19 +915,66 @@ const isActive = (name) => {
                                         {{ group.name }}
                                     </div>
                                     <template v-for="(item, iIndex) in group.items" :key="iIndex">
-                                        <ResponsiveNavLink
-                                            v-if="hasAccessTo(item)"
-                                            :href="getRoute(item.routeName)"
-                                            :active="isActive(item.routeName)"
-                                            class="flex items-center text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
-                                        >
-                                            <component
-                                                :is="item.icon"
-                                                :size="20"
-                                                class="mr-3 text-gray-400 dark:text-gray-500"
-                                            />
-                                            {{ item.name }}
-                                        </ResponsiveNavLink>
+                                        <template v-if="hasAccessTo(item)">
+                                            <!-- Accordion parent: has sub-links -->
+                                            <template v-if="hasChildren(item)">
+                                                <div class="flex items-center">
+                                                    <Link
+                                                        :href="getRoute(item.routeName)"
+                                                        :class="[
+                                                            isActive(item.routeName)
+                                                                ? 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/50'
+                                                                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100',
+                                                            'flex flex-1 items-center px-4 py-2 text-sm font-medium'
+                                                        ]"
+                                                    >
+                                                        <component :is="item.icon" :size="20" class="mr-3 text-gray-400 dark:text-gray-500" />
+                                                        {{ item.name }}
+                                                    </Link>
+                                                    <button
+                                                        type="button"
+                                                        @click="toggleMenu(item)"
+                                                        :aria-expanded="isMenuOpen(item)"
+                                                        :title="isMenuOpen(item) ? 'Collapse' : 'Expand'"
+                                                        class="mr-2 p-2 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+                                                    >
+                                                        <ChevronDown
+                                                            :size="16"
+                                                            class="transition-transform duration-200"
+                                                            :class="isMenuOpen(item) ? 'rotate-180' : ''"
+                                                        />
+                                                    </button>
+                                                </div>
+                                                <div v-show="isMenuOpen(item)" class="ml-6 space-y-1 border-l border-gray-200 dark:border-gray-700 pl-2">
+                                                    <template v-for="(child, cIndex) in item.children" :key="cIndex">
+                                                        <ResponsiveNavLink
+                                                            v-if="hasAccessTo(child)"
+                                                            :href="getRoute(child.routeName)"
+                                                            :active="isActive(child.routeName)"
+                                                            class="flex items-center text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+                                                        >
+                                                            <component :is="child.icon" :size="16" class="mr-3 text-gray-400 dark:text-gray-500" />
+                                                            {{ child.name }}
+                                                        </ResponsiveNavLink>
+                                                    </template>
+                                                </div>
+                                            </template>
+
+                                            <!-- Plain link: no sub-links -->
+                                            <ResponsiveNavLink
+                                                v-else
+                                                :href="getRoute(item.routeName)"
+                                                :active="isActive(item.routeName)"
+                                                class="flex items-center text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+                                            >
+                                                <component
+                                                    :is="item.icon"
+                                                    :size="20"
+                                                    class="mr-3 text-gray-400 dark:text-gray-500"
+                                                />
+                                                {{ item.name }}
+                                            </ResponsiveNavLink>
+                                        </template>
                                     </template>
                                 </div>
                             </template>

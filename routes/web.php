@@ -1,7 +1,11 @@
 <?php
 
+use App\Http\Controllers\AcrAppraisalController;
+use App\Http\Controllers\AcrAuthorityController;
+use App\Http\Controllers\AcrTemplateDesignController;
 use App\Http\Controllers\AuditController;
 use App\Http\Controllers\MasterDataController;
+use App\Support\Acr\AcrPermissions;
 use App\Support\AuditPermissions;
 use App\Support\Employees\EmployeePermissions;
 use App\Http\Controllers\EmployeeController;
@@ -153,6 +157,36 @@ Route::middleware('auth')->group(function () {
         }
     });
 
+    // ACR (Performance Appraisal) of employees, under Employee Information. Any ACR permission opens the module and
+    // shows the ACRs the person reaches (App\Support\Acr\AcrAccess); each action then needs its own permission
+    // (`manage acr` is full access). /create, /lookup and /authorized-persons come before /{appraisal}.
+    Route::middleware('permission:'.implode('|', AcrPermissions::opening()))->prefix('acr')->name('acr.')->group(function () {
+        Route::get('/', [AcrAppraisalController::class, 'index'])->name('index');
+
+        Route::middleware('permission:'.AcrPermissions::MANAGE)->group(function () {
+            Route::get('/authorized-persons', [AcrAuthorityController::class, 'index'])->name('authorities.index');
+            Route::put('/authorized-persons/{department}', [AcrAuthorityController::class, 'update'])->whereNumber('department')->name('authorities.update');
+        });
+
+        Route::middleware(AcrPermissions::middleware('appraise'))->group(function () {
+            Route::get('/lookup', [AcrAppraisalController::class, 'lookup'])->name('lookup');
+            Route::get('/create', [AcrAppraisalController::class, 'create'])->name('create');
+            Route::post('/', [AcrAppraisalController::class, 'store'])->name('store');
+            Route::get('/{appraisal}/edit', [AcrAppraisalController::class, 'edit'])->whereNumber('appraisal')->name('edit');
+            Route::put('/{appraisal}', [AcrAppraisalController::class, 'update'])->whereNumber('appraisal')->name('update');
+        });
+
+        Route::middleware(AcrPermissions::middleware('approve'))->group(function () {
+            Route::post('/{appraisal}/approve', [AcrAppraisalController::class, 'approve'])->whereNumber('appraisal')->name('approve');
+            Route::post('/{appraisal}/return', [AcrAppraisalController::class, 'sendBack'])->whereNumber('appraisal')->name('return');
+        });
+        Route::post('/{appraisal}/reopen', [AcrAppraisalController::class, 'reopen'])->middleware(AcrPermissions::middleware('reopen'))->whereNumber('appraisal')->name('reopen');
+        Route::delete('/{appraisal}', [AcrAppraisalController::class, 'destroy'])->middleware(AcrPermissions::middleware('delete'))->whereNumber('appraisal')->name('destroy');
+
+        Route::get('/{appraisal}', [AcrAppraisalController::class, 'show'])->whereNumber('appraisal')->name('show');
+        Route::get('/{appraisal}/print', [AcrAppraisalController::class, 'print'])->whereNumber('appraisal')->name('print');
+    });
+
     // Internal Audit (Compliance): any audit permission opens the module; each action then needs its
     // own (`manage audits` is full access). See App\Support\AuditPermissions. /create is registered
     // before /{audit} so it is not taken for an audit id.
@@ -231,6 +265,16 @@ Route::middleware('auth')->group(function () {
         });
     }
 
+    // ACR Templates > Design form: the parts and items of one template's form. Opening it needs any ACR template
+    // permission; saving it needs `edit acr templates` (or full access).
+    Route::prefix('master-data/acr-templates')->name('acr-templates.')->group(function () {
+        $master = MasterDataRegistry::find('acr-templates');
+        Route::get('/{id}/design', [AcrTemplateDesignController::class, 'edit'])
+            ->middleware('permission:'.implode('|', MasterDataRegistry::opening($master)))->whereNumber('id')->name('design');
+        Route::put('/{id}/design', [AcrTemplateDesignController::class, 'update'])
+            ->middleware('permission:'.implode('|', MasterDataRegistry::allowing('acr templates', 'edit')))->whereNumber('id')->name('design.update');
+    });
+
     // Grades & Pay Scales: the salary formulas grades are paid by. Adding, changing and deleting a
     // formula need `create`, `edit` and `delete grades` (or full access); the editor's live preview
     // needs either of the first two.
@@ -252,7 +296,47 @@ Route::middleware('auth')->group(function () {
 
         Route::post('/', [$controller, 'store'])->middleware($can('create'))->name('store');
         Route::put('/{category}', [$controller, 'update'])->middleware($can('edit'))->whereNumber('category')->name('update');
+        // What a category holds and in what order, saved after each drag.
+        Route::put('/{category}/designations', [$controller, 'arrange'])->middleware($can('edit'))->whereNumber('category')->name('arrange');
         Route::delete('/{category}', [$controller, 'destroy'])->middleware($can('delete'))->whereNumber('category')->name('destroy');
+    });
+
+    // Designations: the "Level set" and "Categories set" pages, opened from buttons on the Designations
+    // page. Whoever can open Designations can open them.
+    Route::prefix('master-data/designations')->name('designations.')
+        ->middleware('permission:'.implode('|', MasterDataRegistry::opening(MasterDataRegistry::find('designations'))))
+        ->group(function () {
+            Route::get('/level-set', [\App\Http\Controllers\DesignationLevelController::class, 'index'])->name('level-set');
+            Route::get('/category-set', [\App\Http\Controllers\DesignationCategoryController::class, 'index'])->name('category-set');
+        });
+
+    // Designations: the levels (1st, 2nd, 3rd ...) each designation is ranked in. Adding, renaming,
+    // ordering, filling and deleting them follow `create`, `edit` and `delete designations` (or full access).
+    Route::prefix('master-data/designations')->name('designations.')->group(function () {
+        $can = fn (string $action) => 'permission:'.implode('|', MasterDataRegistry::allowing('designations', $action));
+        $controller = \App\Http\Controllers\DesignationLevelController::class;
+
+        Route::post('/levels', [$controller, 'store'])->middleware($can('create'))->name('levels.store');
+        // The whole order of the levels, saved after one is dragged to a new place.
+        Route::put('/levels/order', [$controller, 'reorder'])->middleware($can('edit'))->name('levels.reorder');
+        Route::put('/levels/{level}', [$controller, 'update'])->middleware($can('edit'))->whereNumber('level')->name('levels.update');
+        Route::delete('/levels/{level}', [$controller, 'destroy'])->middleware($can('delete'))->whereNumber('level')->name('levels.destroy');
+        // The level one designation is in, saved after it is dragged into a level (or back out).
+        Route::put('/{designation}/level', [$controller, 'assign'])->middleware($can('edit'))->whereNumber('designation')->name('level.assign');
+    });
+
+    // Departments: the "Ladder set" page, where a department is dragged into the designation
+    // category (ladder of job titles) it follows. Whoever can open Departments can open the page;
+    // a drag needs `edit departments` (or full access).
+    Route::prefix('master-data/departments')->name('departments.')->group(function () {
+        $controller = \App\Http\Controllers\DepartmentLadderController::class;
+
+        Route::get('/ladder-set', [$controller, 'index'])
+            ->middleware('permission:'.implode('|', MasterDataRegistry::opening(MasterDataRegistry::find('departments'))))
+            ->name('ladder-set');
+        Route::put('/{department}/ladder', [$controller, 'update'])
+            ->middleware('permission:'.implode('|', MasterDataRegistry::allowing('departments', 'edit')))
+            ->whereNumber('department')->name('ladder.update');
     });
 
     Route::middleware('permission:manage settings')->group(function () {

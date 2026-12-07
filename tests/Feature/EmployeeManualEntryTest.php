@@ -39,7 +39,7 @@ class EmployeeManualEntryTest extends TestCase
 
         $this->hr = Department::create(['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR']);
         $this->merch = Department::create(['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER']);
-        $this->designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
+        $this->designation = Designation::create(['code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
     }
 
     private function userWith(string ...$permissions): User
@@ -372,8 +372,26 @@ class EmployeeManualEntryTest extends TestCase
                 ->has('initial.identification')
                 ->has('options.departments', 2)
                 ->where('options.designations.0.label', 'Senior Executive')
-                ->where('options.designations.0.group', 'General')
                 ->where('can.identification', true));
+    }
+
+    public function test_the_form_carries_each_departments_ladder_and_each_designations_place_on_it(): void
+    {
+        // Merchandising follows its own ladder; HR follows none, so it offers the whole master list.
+        $ladder = $this->designationCategory('Merchandising');
+        $this->merch->update(['designation_category_id' => $ladder->id]);
+
+        $merchandiser = Designation::create(['code' => '301', 'title' => 'Merchandiser', 'serial' => 20]);
+        $ladder->designations()->attach([$merchandiser->id => ['serial' => 2], $this->designation->id => ['serial' => 1]]);
+
+        $this->actingAs($this->hrUser())->get(route('employees.create'))
+            ->assertInertia(fn (Assert $page) => $page
+                // The department says which ladder it follows; null means no ladder.
+                ->where('options.departments', fn ($departments) => collect($departments)->firstWhere('id', $this->merch->id)['designation_category_id'] === $ladder->id
+                    && collect($departments)->firstWhere('id', $this->hr->id)['designation_category_id'] === null)
+                // Each designation carries its place in every ladder it is on, so the form can order them.
+                ->where('options.designations', fn ($designations) => collect($designations)->firstWhere('id', $this->designation->id)['ladders'] === [(string) $ladder->id => 1]
+                    && collect($designations)->firstWhere('id', $merchandiser->id)['ladders'] === [(string) $ladder->id => 2]));
     }
 
     public function test_the_edit_form_starts_with_what_is_saved(): void

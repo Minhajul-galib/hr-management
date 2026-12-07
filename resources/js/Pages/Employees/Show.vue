@@ -1,11 +1,15 @@
 <script setup>
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import Modal from '@/Components/Modal.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
-import { ArrowLeft, Lock, Pencil, User, Briefcase, Users, GraduationCap, History } from 'lucide-vue-next';
+import FamilyPanel from '@/Components/Employees/FamilyPanel.vue';
+import LifeCyclePanel from '@/Components/Employees/LifeCyclePanel.vue';
+import { skillLevelClass, skillLevelStep } from '@/composables/skillLevel';
+import { ArrowLeft, Lock, Pencil, User, Briefcase, GraduationCap, History, Milestone, BadgeCheck, Plus } from 'lucide-vue-next';
+import { formatPoints, statusClass as acrStatusClass, statusLabel as acrStatusLabel } from '@/composables/acrScore';
 
 const props = defineProps({
     employee: { type: Object, required: true },
@@ -13,6 +17,14 @@ const props = defineProps({
     identification: { type: Object, default: null },
     // The tab to open on (the "view all" pages link to the matching one).
     tab: { type: String, default: 'personal' },
+    // What happened after joining the company, newest first; the first stage is the one the employee is in now.
+    lifeCycle: { type: Array, default: () => [] },
+    // The company's own name for it ("Clifton Life Cycle" unless renamed in System Settings).
+    lifeCycleLabel: { type: String, default: 'Clifton Life Cycle' },
+    // A part of that tab to scroll to: 'family' for a link that asks for the (removed) Family & Nominee tab.
+    focus: { type: String, default: null },
+    // The employee's ACRs that this person reaches: { rows, canCreate }. Null for a role without any ACR permission (no tab).
+    acr: { type: Object, default: null },
     can: { type: Object, required: true },
 });
 
@@ -43,8 +55,6 @@ const identity = computed(() => [
         ['Employee Code', e.value.employee_code],
         ['Full Name', e.value.full_name],
         ['Name (Bangla)', e.value.name_bn],
-        ["Father's Name", e.value.father_name],
-        ["Mother's Name", e.value.mother_name],
     ],
     [
         ['Designation', e.value.designation],
@@ -57,22 +67,36 @@ const identity = computed(() => [
     [
         ['Date of Birth', e.value.date_of_birth],
         ['Age', e.value.age],
-        ['Gender', label(e.value.gender)],
         ['Blood Group', e.value.blood_group],
         ['Marital Status', label(e.value.marital_status)],
-        ['Nationality', e.value.nationality],
-        ['Religion', e.value.religion],
     ],
 ]);
 
 const tabs = computed(() => [
-    { key: 'personal', name: 'Personal Information', icon: User },
     { key: 'employment', name: 'Employment Information', icon: Briefcase },
-    { key: 'family', name: 'Family & Nominee', icon: Users, count: e.value.family.length },
+    { key: 'personal', name: 'Personal Information', icon: User },
     { key: 'education', name: 'Education', icon: GraduationCap, count: e.value.educations.length },
-    { key: 'experience', name: 'Experience', icon: History, count: e.value.experiences.length },
+    // The count is the stages that ended: the current one is always there.
+    { key: 'lifecycle', name: props.lifeCycleLabel, icon: Milestone, count: props.lifeCycle.length - 1 },
+    { key: 'experience', name: 'Experience & Skills', icon: History, count: e.value.experiences.length + e.value.skills.length },
+    // Performance Appraisal: only for a role with an ACR permission.
+    ...(props.acr ? [{ key: 'acr', name: 'ACR', icon: BadgeCheck, count: props.acr.rows.length }] : []),
 ]);
 const currentTab = ref(props.tab);
+
+// Family & Nominee is a section of the Personal Information tab now, so a link to it scrolls there.
+onMounted(() => {
+    if (props.focus === 'family') nextTick(() => document.getElementById('family-nominee')?.scrollIntoView({ block: 'start' }));
+});
+
+// Who the person is, on the Personal Information tab (the top card keeps the identity and the post).
+const personalRows = computed(() => [
+    ["Father's Name", e.value.father_name],
+    ["Mother's Name", e.value.mother_name],
+    ['Gender', label(e.value.gender)],
+    ['Nationality', e.value.nationality],
+    ['Religion', e.value.religion],
+]);
 
 const identificationRows = computed(() => [
     ['NID Number', props.identification?.nid_no],
@@ -115,19 +139,6 @@ const statusRows = computed(() => [
 
 // A popup with everything about one row of a table.
 const detail = ref(null);
-const showFamily = (member) =>
-    (detail.value = {
-        title: member.name,
-        subtitle: `${label(member.relation)}${member.is_nominee ? ' · Nominee' : ''}`,
-        rows: [
-            ['Relation', label(member.relation)],
-            ['Occupation', member.occupation],
-            ['Mobile', member.mobile],
-            ['NID Number', props.can.identification ? member.nid_no : 'Restricted'],
-            ['Date of Birth', member.date_of_birth],
-            ['Nominee', member.is_nominee ? `Yes${member.nominee_share ? ` (${Number(member.nominee_share)}%)` : ''}` : 'No'],
-        ],
-    });
 const showEducation = (item) =>
     (detail.value = {
         title: item.degree,
@@ -185,7 +196,7 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
         </template>
 
         <div class="py-8">
-            <div class="mx-auto max-w-7xl space-y-6 px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                 <!-- Who this is, and where they work -->
                 <div class="grid gap-6 lg:grid-cols-4">
                     <section :class="[card, 'lg:col-span-3']">
@@ -257,7 +268,17 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
                         <!-- Personal information -->
                         <template v-if="currentTab === 'personal'">
                             <section :class="card">
-                                <h3 :class="cardTitle">1. Identification &amp; Legal Information</h3>
+                                <h3 :class="cardTitle">1. Personal Details</h3>
+                                <dl class="grid gap-x-8 gap-y-3 sm:grid-cols-2">
+                                    <div v-for="[name, value] in personalRows" :key="name" class="grid grid-cols-[9rem_1fr] gap-2">
+                                        <dt :class="labelClass">{{ name }}</dt>
+                                        <dd :class="valueClass">{{ dash(value) }}</dd>
+                                    </div>
+                                </dl>
+                            </section>
+
+                            <section :class="card">
+                                <h3 :class="cardTitle">2. Identification &amp; Legal Information</h3>
                                 <div v-if="!can.identification" class="flex items-start gap-3 rounded-md bg-gray-50 p-4 text-sm text-gray-600 dark:bg-gray-700/40 dark:text-gray-300">
                                     <Lock :size="18" class="mt-0.5 shrink-0 text-gray-400" />
                                     <p>
@@ -274,7 +295,7 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
                             </section>
 
                             <div class="grid gap-4 md:grid-cols-2">
-                                <section v-for="[title, address] in [['2. Present Address', employee.present_address], ['3. Permanent Address', employee.permanent_address]]" :key="title" :class="card">
+                                <section v-for="[title, address] in [['3. Present Address', employee.present_address], ['4. Permanent Address', employee.permanent_address]]" :key="title" :class="card">
                                     <h3 :class="cardTitle">{{ title }}</h3>
                                     <dl class="space-y-2.5">
                                         <div v-for="[name, value] in addressRows(address)" :key="name" class="grid grid-cols-[7rem_1fr] gap-2">
@@ -284,6 +305,18 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
                                     </dl>
                                 </section>
                             </div>
+
+                            <!-- As in the mock-up, family and nominee are part of this tab (there is no separate tab for them) -->
+                            <section id="family-nominee" :class="[card, 'scroll-mt-20']">
+                                <h3 :class="cardTitle">5. Family &amp; Nominee Information</h3>
+                                <FamilyPanel
+                                    :family="employee.family"
+                                    :father-name="employee.father_name"
+                                    :mother-name="employee.mother_name"
+                                    :can-identification="can.identification"
+                                />
+                                <p class="mt-3 text-xs"><Link :href="route('employee-details.family', { employee: employee.id })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all family information &rarr;</Link></p>
+                            </section>
                         </template>
 
                         <!-- Employment information -->
@@ -304,47 +337,7 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
                                     </dd>
                                 </div>
                             </dl>
-                            <p class="mt-3 text-xs"><Link :href="route('employee-details.employment')" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all employment information &rarr;</Link></p>
-                        </section>
-
-                        <!-- Family & nominee -->
-                        <section v-else-if="currentTab === 'family'" :class="card">
-                            <h3 :class="cardTitle">Family &amp; Nominee Information</h3>
-                            <p v-if="!employee.family.length" class="text-sm text-gray-500 dark:text-gray-400">No family member is recorded for this employee.</p>
-                            <div v-else class="overflow-x-auto">
-                                <table class="min-w-full text-sm">
-                                    <thead>
-                                        <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                                            <th class="px-2 py-2">Relation</th>
-                                            <th class="px-2 py-2">Name</th>
-                                            <th class="px-2 py-2">Occupation</th>
-                                            <th class="px-2 py-2">Mobile</th>
-                                            <th class="px-2 py-2">NID</th>
-                                            <th class="px-2 py-2">Nominee</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                                        <tr v-for="member in employee.family" :key="member.id" class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40" tabindex="0" @click="showFamily(member)" @keydown.enter="showFamily(member)">
-                                            <td class="px-2 py-2">{{ label(member.relation) }}</td>
-                                            <td class="px-2 py-2 font-medium text-indigo-600 dark:text-indigo-400">{{ member.name }}</td>
-                                            <td class="px-2 py-2">{{ dash(member.occupation) }}</td>
-                                            <td class="px-2 py-2">{{ dash(member.mobile) }}</td>
-                                            <td class="px-2 py-2">
-                                                <span v-if="!can.identification" class="inline-flex items-center gap-1 text-gray-400"><Lock :size="12" /> Restricted</span>
-                                                <template v-else>{{ dash(member.nid_no) }}</template>
-                                            </td>
-                                            <td class="px-2 py-2">
-                                                <span v-if="member.is_nominee" class="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
-                                                    Nominee{{ member.nominee_share ? ` ${Number(member.nominee_share)}%` : '' }}
-                                                </span>
-                                                <template v-else>—</template>
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                                <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Click a row for everything about that person.</p>
-                            </div>
-                            <p class="mt-3 text-xs"><Link :href="route('employee-details.family')" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all family information &rarr;</Link></p>
+                            <p class="mt-3 text-xs"><Link :href="route('employee-details.employment', { employee: employee.id })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all employment information &rarr;</Link></p>
                         </section>
 
                         <!-- Education -->
@@ -374,37 +367,128 @@ const valueClass = 'text-sm font-medium text-gray-900 dark:text-gray-100 break-w
                                 </table>
                                 <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Click a row for more.</p>
                             </div>
-                            <p class="mt-3 text-xs"><Link :href="route('employee-details.education')" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all education &rarr;</Link></p>
+                            <p class="mt-3 text-xs"><Link :href="route('employee-details.education', { employee: employee.id })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all education &rarr;</Link></p>
                         </section>
 
-                        <!-- Experience -->
-                        <section v-else-if="currentTab === 'experience'" :class="card">
-                            <h3 :class="cardTitle">Experience</h3>
-                            <p v-if="!employee.experiences.length" class="text-sm text-gray-500 dark:text-gray-400">No previous experience is recorded for this employee.</p>
+                        <!-- Experience (before joining) and skills -->
+                        <template v-else-if="currentTab === 'experience'">
+                            <section :class="card">
+                                <h3 :class="cardTitle">Experience</h3>
+                                <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+                                    Where {{ employee.full_name }} worked <strong class="font-semibold">before joining</strong> the company. What happened after joining is in
+                                    <button type="button" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" @click="currentTab = 'lifecycle'">{{ lifeCycleLabel }}</button>.
+                                </p>
+                                <p v-if="!employee.experiences.length" class="text-sm text-gray-500 dark:text-gray-400">No previous experience is recorded for this employee.</p>
+                                <div v-else class="overflow-x-auto">
+                                    <table class="min-w-full text-sm">
+                                        <thead>
+                                            <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                                                <th class="px-2 py-2">Organization</th>
+                                                <th class="px-2 py-2">Designation</th>
+                                                <th class="px-2 py-2">From</th>
+                                                <th class="px-2 py-2">To</th>
+                                                <th class="px-2 py-2">Experience</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                            <tr v-for="item in employee.experiences" :key="item.id" class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40" tabindex="0" @click="showExperience(item)" @keydown.enter="showExperience(item)">
+                                                <td class="px-2 py-2 font-medium text-indigo-600 dark:text-indigo-400">{{ item.organization }}</td>
+                                                <td class="px-2 py-2">{{ dash(item.designation) }}</td>
+                                                <td class="whitespace-nowrap px-2 py-2">{{ dash(item.from_date) }}</td>
+                                                <td class="whitespace-nowrap px-2 py-2">{{ dash(item.to_date) }}</td>
+                                                <td class="whitespace-nowrap px-2 py-2">{{ dash(item.duration) }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Click a row for more.</p>
+                                </div>
+                                <p class="mt-3 text-xs"><Link :href="route('employee-details.experience', { employee: employee.id })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all experience &rarr;</Link></p>
+                            </section>
+
+                            <section :class="card">
+                                <h3 :class="cardTitle">Skills</h3>
+                                <p v-if="!employee.skills.length" class="text-sm text-gray-500 dark:text-gray-400">No skill is recorded for this employee.</p>
+                                <div v-else class="overflow-x-auto">
+                                    <table class="min-w-full text-sm">
+                                        <thead>
+                                            <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                                                <th class="px-2 py-2">Skill</th>
+                                                <th class="px-2 py-2">Achieved</th>
+                                                <th class="px-2 py-2">Level</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                            <tr v-for="skill in employee.skills" :key="skill.id">
+                                                <td class="px-2 py-2 font-medium text-gray-900 dark:text-gray-100">{{ skill.name }}</td>
+                                                <td class="whitespace-nowrap px-2 py-2">{{ dash(skill.achieved_year) }}</td>
+                                                <td class="whitespace-nowrap px-2 py-2">
+                                                    <span v-if="skill.level" class="inline-flex items-center gap-2">
+                                                        <span :class="['inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', skillLevelClass[skill.level]]">{{ label(skill.level) }}</span>
+                                                        <!-- four steps: as many as filled as the level has reached -->
+                                                        <span class="inline-flex gap-0.5" aria-hidden="true">
+                                                            <span
+                                                                v-for="step in 4"
+                                                                :key="step"
+                                                                :class="['h-1.5 w-4 rounded-full', step <= skillLevelStep[skill.level] ? 'bg-indigo-500 dark:bg-indigo-400' : 'bg-gray-200 dark:bg-gray-600']"
+                                                            />
+                                                        </span>
+                                                    </span>
+                                                    <template v-else>—</template>
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <p class="mt-3 text-xs"><Link :href="route('employee-details.skills', { employee: employee.id })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all skills &rarr;</Link></p>
+                            </section>
+                        </template>
+
+                        <!-- ACR: the yearly Performance Appraisal -->
+                        <section v-else-if="currentTab === 'acr' && acr" :class="card">
+                            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                <h3 class="text-sm font-semibold text-indigo-700 dark:text-indigo-300">ACR — Performance Appraisal</h3>
+                                <Link v-if="acr.canCreate" :href="route('acr.create', { employee: employee.id })" class="inline-flex items-center gap-1 rounded-md border border-dashed border-indigo-300 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-900/30">
+                                    <Plus :size="14" /> New ACR
+                                </Link>
+                            </div>
+                            <p v-if="!acr.rows.length" class="text-sm text-gray-500 dark:text-gray-400">No ACR is written for this employee yet.</p>
                             <div v-else class="overflow-x-auto">
                                 <table class="min-w-full text-sm">
                                     <thead>
                                         <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                                            <th class="px-2 py-2">Organization</th>
-                                            <th class="px-2 py-2">Designation</th>
-                                            <th class="px-2 py-2">From</th>
-                                            <th class="px-2 py-2">To</th>
-                                            <th class="px-2 py-2">Experience</th>
+                                            <th class="px-2 py-2">Period</th>
+                                            <th class="px-2 py-2">Form</th>
+                                            <th class="px-2 py-2 text-right">Points</th>
+                                            <th class="px-2 py-2">Final grade</th>
+                                            <th class="px-2 py-2">Status</th>
                                         </tr>
                                     </thead>
                                     <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                                        <tr v-for="item in employee.experiences" :key="item.id" class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40" tabindex="0" @click="showExperience(item)" @keydown.enter="showExperience(item)">
-                                            <td class="px-2 py-2 font-medium text-indigo-600 dark:text-indigo-400">{{ item.organization }}</td>
-                                            <td class="px-2 py-2">{{ dash(item.designation) }}</td>
-                                            <td class="whitespace-nowrap px-2 py-2">{{ dash(item.from_date) }}</td>
-                                            <td class="whitespace-nowrap px-2 py-2">{{ dash(item.to_date) }}</td>
-                                            <td class="whitespace-nowrap px-2 py-2">{{ dash(item.duration) }}</td>
+                                        <tr v-for="row in acr.rows" :key="row.id" class="hover:bg-gray-50 dark:hover:bg-gray-700/40">
+                                            <td class="whitespace-nowrap px-2 py-2"><Link :href="route('acr.show', row.id)" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">{{ row.period }}</Link></td>
+                                            <td class="px-2 py-2">{{ dash(row.template) }}</td>
+                                            <td class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ formatPoints(row.total) }}</td>
+                                            <td class="px-2 py-2">{{ dash(row.final_grade) }}</td>
+                                            <td class="whitespace-nowrap px-2 py-2"><span :class="['inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', acrStatusClass[row.status]]">{{ acrStatusLabel[row.status] ?? row.status }}</span></td>
                                         </tr>
                                     </tbody>
                                 </table>
-                                <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Click a row for more.</p>
                             </div>
-                            <p class="mt-3 text-xs"><Link :href="route('employee-details.experience')" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View all experience &rarr;</Link></p>
+                            <p class="mt-3 text-xs"><Link :href="route('acr.index', { search: employee.employee_code })" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">Open in ACR &rarr;</Link></p>
+                        </section>
+
+                        <!-- The life cycle: after joining -->
+                        <section v-else-if="currentTab === 'lifecycle'" :class="card">
+                            <h3 :class="cardTitle">{{ lifeCycleLabel }}</h3>
+                            <p class="mb-4 text-xs text-gray-500 dark:text-gray-400">
+                                What happened <strong class="font-semibold">after joining</strong> the company, newest first. The current stage is filled in from the employee's own post;
+                                the stages under it are the ones that ended. Where they worked before joining is under Experience &amp; Skills.
+                            </p>
+                            <LifeCyclePanel :stages="lifeCycle" :status="employee.status" />
+                            <p v-if="can.edit" class="mt-4 text-xs text-gray-500 dark:text-gray-400">
+                                An earlier stage is added with
+                                <Link :href="route('employees.edit', employee.id)" class="font-medium text-indigo-600 hover:underline dark:text-indigo-400">Edit</Link>.
+                            </p>
                         </section>
                     </div>
 

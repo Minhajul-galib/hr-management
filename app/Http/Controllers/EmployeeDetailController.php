@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\EmployeeEducation;
 use App\Models\EmployeeExperience;
 use App\Models\EmployeeFamilyMember;
+use App\Models\EmployeeSkill;
 use App\Support\Employees\EmployeePermissions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -16,9 +17,13 @@ use Inertia\Response;
 
 /**
  * The "view all" pages behind the Employee Information links of the sidebar: one table across ALL employees
- * for what an employee's file only shows one person of (employment, family, education, experience).
+ * for what an employee's file only shows one person of (employment, family, education, experience, skills).
  * A row opens that employee's file on the matching tab. Needs `view employees`; a family member's NID is
  * sent only to roles given `view employee identification`, as on the employee's file.
+ *
+ * The same pages, with `?employee=<id>`, show ONE employee's own rows in full: that is where the "View all ..."
+ * links at the foot of each tab of an employee's file go. The search, the filters and the other employees are
+ * left out then, and an employee that does not exist or is in the Trash is not found (404).
  *
  * Salary, documents, promotions and the rest get their link here when their tables exist.
  */
@@ -26,7 +31,7 @@ class EmployeeDetailController extends Controller
 {
     private const PER_PAGE_OPTIONS = [25, 50, 100];
 
-    public const SECTIONS = ['employment', 'family', 'education', 'experience'];
+    public const SECTIONS = ['employment', 'family', 'education', 'experience', 'skills'];
 
     public function index(Request $request, string $section): Response|RedirectResponse
     {
@@ -34,23 +39,35 @@ class EmployeeDetailController extends Controller
 
         $definition = $this->definition($section, EmployeePermissions::mayViewIdentification($request->user()));
 
+        // One employee's own rows, when the link came from their file. An id that is not a live employee is a 404,
+        // not a quiet fall back to everyone's rows.
+        $employee = null;
+        if (($employeeId = (int) $request->query('employee')) > 0) {
+            $employee = Employee::query()->with('department')->findOrFail($employeeId);
+        }
+
+        // One person has few rows, so they come on one page unless someone asks for less.
         $perPage = (int) $request->query('per_page');
         $query = [
-            'search' => mb_substr(trim((string) $request->query('search')), 0, 100),
-            'per_page' => in_array($perPage, self::PER_PAGE_OPTIONS, true) ? $perPage : self::PER_PAGE_OPTIONS[0],
+            'search' => $employee ? '' : mb_substr(trim((string) $request->query('search')), 0, 100),
+            'per_page' => in_array($perPage, self::PER_PAGE_OPTIONS, true) ? $perPage : ($employee ? max(self::PER_PAGE_OPTIONS) : self::PER_PAGE_OPTIONS[0]),
         ];
         foreach ($definition['filters'] as $filter) {
             $query[$filter['key']] = (string) $request->query($filter['key'], '');
-            if (! in_array($query[$filter['key']], array_map(fn ($o) => (string) $o['value'], $filter['options']), true)) {
+            if ($employee || ! in_array($query[$filter['key']], array_map(fn ($o) => (string) $o['value'], $filter['options']), true)) {
                 $query[$filter['key']] = '';
             }
         }
 
         $builder = $definition['query']();
-        $this->search($builder, $query['search'], $definition['search'], $definition['employee_path']);
-        foreach ($definition['filters'] as $filter) {
-            if ($query[$filter['key']] !== '') {
-                $filter['apply']($builder, $query[$filter['key']]);
+        if ($employee) {
+            $definition['scope']($builder, $employee->id);
+        } else {
+            $this->search($builder, $query['search'], $definition['search'], $definition['employee_path']);
+            foreach ($definition['filters'] as $filter) {
+                if ($query[$filter['key']] !== '') {
+                    $filter['apply']($builder, $query[$filter['key']]);
+                }
             }
         }
 
@@ -76,7 +93,9 @@ class EmployeeDetailController extends Controller
                 'per_page_options' => self::PER_PAGE_OPTIONS,
             ],
             'query' => $query,
-            'filters' => array_map(fn ($f) => ['key' => $f['key'], 'label' => $f['label'], 'all' => $f['all'], 'options' => $f['options']], $definition['filters']),
+            'filters' => $employee ? [] : array_map(fn ($f) => ['key' => $f['key'], 'label' => $f['label'], 'all' => $f['all'], 'options' => $f['options']], $definition['filters']),
+            // Set when the page shows one employee's own rows: who, so the page can say so and link back to the file.
+            'employee' => $employee ? $this->who($employee) : null,
             'searchHint' => $definition['search_hint'],
             'identificationHidden' => $section === 'family' && ! EmployeePermissions::mayViewIdentification($request->user()),
         ]);
@@ -90,7 +109,7 @@ class EmployeeDetailController extends Controller
      */
     private function definition(string $section, bool $mayViewIdentification): array
     {
-        $who = fn (Employee $e) => ['id' => $e->id, 'code' => $e->employee_code, 'name' => $e->full_name, 'department' => $e->department?->name];
+        $who = fn (Employee $e) => $this->who($e);
         $date = fn ($d) => $d?->format('d-m-Y');
 
         return match ($section) {
@@ -100,7 +119,9 @@ class EmployeeDetailController extends Controller
                 'search_hint' => 'Search by code, ID or name...',
                 'employee_path' => null,
                 'search' => ['employee_code', 'employee_id', 'full_name', 'name_bn'],
-                'query' => fn () => Employee::query()->with(['designation.category', 'department', 'section', 'unit', 'grade', 'employeeCategory', 'employmentType', 'reportingTo'])->orderBy('employee_code'),
+                'query' => fn () => Employee::query()->with(['designation', 'department.designationCategory', 'section', 'unit', 'grade', 'employeeCategory', 'employmentType', 'reportingTo'])->orderBy('employee_code'),
+                // One employee's own row, for the page behind "View all employment information" on their file.
+                'scope' => fn (Builder $q, int $id) => $q->whereKey($id),
                 'columns' => [
                     ['key' => 'employee', 'label' => 'Employee', 'type' => 'employee'],
                     ['key' => 'designation', 'label' => 'Designation'],
@@ -121,7 +142,7 @@ class EmployeeDetailController extends Controller
                     'employee_id' => $e->id,
                     'employee' => $who($e),
                     'designation' => $e->designation?->title,
-                    'designation_category' => $e->designation?->category?->name,
+                    'designation_category' => $e->department?->designationCategory?->name,
                     'section' => $e->section?->name,
                     'unit' => $e->unit?->name,
                     'grade' => $e->grade?->code,
@@ -154,6 +175,7 @@ class EmployeeDetailController extends Controller
                 'employee_path' => 'employee',
                 'search' => ['name', 'occupation', 'mobile'],
                 'query' => fn () => EmployeeFamilyMember::query()->whereHas('employee')->with('employee.department')->orderBy('employee_id')->orderBy('sort')->orderBy('id'),
+                'scope' => fn (Builder $q, int $id) => $q->where('employee_id', $id),
                 'columns' => [
                     ['key' => 'employee', 'label' => 'Employee', 'type' => 'employee'],
                     ['key' => 'relation', 'label' => 'Relation', 'type' => 'badge'],
@@ -197,6 +219,7 @@ class EmployeeDetailController extends Controller
                 'employee_path' => 'employee',
                 'search' => ['degree', 'institution', 'board_university', 'result'],
                 'query' => fn () => EmployeeEducation::query()->whereHas('employee')->with('employee.department')->orderBy('employee_id')->orderBy('sort')->orderBy('id'),
+                'scope' => fn (Builder $q, int $id) => $q->where('employee_id', $id),
                 'columns' => [
                     ['key' => 'employee', 'label' => 'Employee', 'type' => 'employee'],
                     ['key' => 'degree', 'label' => 'Degree', 'type' => 'strong'],
@@ -225,6 +248,7 @@ class EmployeeDetailController extends Controller
                 'employee_path' => 'employee',
                 'search' => ['organization', 'designation', 'leaving_reason'],
                 'query' => fn () => EmployeeExperience::query()->whereHas('employee')->with('employee.department')->orderBy('employee_id')->orderBy('sort')->orderBy('id'),
+                'scope' => fn (Builder $q, int $id) => $q->where('employee_id', $id),
                 'columns' => [
                     ['key' => 'employee', 'label' => 'Employee', 'type' => 'employee'],
                     ['key' => 'organization', 'label' => 'Organization', 'type' => 'strong'],
@@ -252,7 +276,44 @@ class EmployeeDetailController extends Controller
                 },
                 'filters' => [],
             ],
+
+            'skills' => [
+                'title' => 'Skills',
+                'description' => 'Skills of every employee: the year each was achieved and the level reached.',
+                'search_hint' => 'Search by skill, or employee code or name...',
+                'employee_path' => 'employee',
+                'search' => ['name'],
+                'query' => fn () => EmployeeSkill::query()->whereHas('employee')->with('employee.department')->orderBy('employee_id')->orderBy('sort')->orderBy('id'),
+                'scope' => fn (Builder $q, int $id) => $q->where('employee_id', $id),
+                'columns' => [
+                    ['key' => 'employee', 'label' => 'Employee', 'type' => 'employee'],
+                    ['key' => 'name', 'label' => 'Skill', 'type' => 'strong'],
+                    ['key' => 'achieved_year', 'label' => 'Year Achieved', 'type' => 'nowrap'],
+                    ['key' => 'level', 'label' => 'Level', 'type' => 'badge'],
+                ],
+                'row' => fn (EmployeeSkill $skill) => [
+                    'id' => $skill->id,
+                    'employee_id' => $skill->employee_id,
+                    'employee' => $who($skill->employee),
+                    'name' => $skill->name,
+                    'achieved_year' => $skill->achieved_year,
+                    'level' => $skill->level,
+                ],
+                'filters' => [
+                    [
+                        'key' => 'level', 'label' => 'Level', 'all' => 'All levels',
+                        'options' => array_map(fn ($level) => ['value' => $level, 'label' => ucfirst($level)], EmployeeSkill::LEVELS),
+                        'apply' => fn (Builder $q, string $value) => $q->where('level', $value),
+                    ],
+                ],
+            ],
         };
+    }
+
+    /** An employee as the page names them: who, and where they work. @return array<string, mixed> */
+    private function who(Employee $e): array
+    {
+        return ['id' => $e->id, 'code' => $e->employee_code, 'name' => $e->full_name, 'department' => $e->department?->name];
     }
 
     /**

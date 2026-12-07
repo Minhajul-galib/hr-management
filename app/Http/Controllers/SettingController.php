@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\EmployeeLifeCycle;
 use App\Models\Setting;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -28,6 +29,8 @@ class SettingController extends Controller
                 'site_email' => Setting::get('site_email'),
                 'site_phone' => Setting::get('site_phone'),
                 'site_address' => Setting::get('site_address'),
+                // The name of the life cycle on an employee's file (empty means "Clifton Life Cycle").
+                'employee_life_cycle_label' => EmployeeLifeCycle::label(),
             ]
         ]);
     }
@@ -40,6 +43,7 @@ class SettingController extends Controller
             'site_email' => 'nullable|email|max:255',
             'site_phone' => 'nullable|string|max:50',
             'site_address' => 'nullable|string|max:500',
+            'employee_life_cycle_label' => 'nullable|string|max:60',
             // Use file validation instead of image so ICO is accepted reliably.
             // SVG is deliberately excluded: it can carry a <script>, and a
             // logo uploaded here is served straight back from /storage — a
@@ -65,6 +69,16 @@ class SettingController extends Controller
                 if ($request->has($key)) {
                     Setting::set($key, $request->input($key), 'text', 'general');
                 }
+            }
+
+            // What the employee file calls the life cycle after joining. Emptied, it goes back to the default.
+            if ($request->has('employee_life_cycle_label')) {
+                Setting::set(
+                    EmployeeLifeCycle::LABEL_SETTING,
+                    trim(preg_replace('/\s+/u', ' ', (string) $request->input('employee_life_cycle_label'))),
+                    'text',
+                    'employees',
+                );
             }
 
             // Handle logo upload

@@ -10,6 +10,7 @@ use Inertia\Inertia;
 use App\Models\User;
 use App\Notifications\RolePermissionUpdatedNotification;
 use App\Support\AuditPermissions;
+use App\Support\Acr\AcrPermissions;
 use App\Support\Employees\EmployeePermissions;
 use App\Support\MasterData\MasterDataRegistry;
 use Illuminate\Support\Carbon;
@@ -134,6 +135,25 @@ class RoleController extends Controller
             'extras' => [
                 ['permission' => EmployeePermissions::IDENTIFICATION, 'label' => 'See NID, birth certificate, passport, TIN, driving license'],
                 ['permission' => EmployeePermissions::SALARY, 'label' => 'See salary'],
+            ],
+        ], [
+            // ACR (Performance Appraisal). Full access also reaches every department and chooses the authorized persons.
+            'label' => 'ACR (Performance Appraisal)',
+            'actions' => collect(AcrPermissions::ACTIONS)
+                ->map(fn (string $action) => array_filter([
+                    'action' => $action,
+                    'permission' => AcrPermissions::permission($action),
+                    'label' => [
+                        'view' => 'View ACRs',
+                        'appraise' => 'Write & recommend (authorized person)',
+                        'approve' => "Approve / send back (board's decision)",
+                        'delete' => 'Delete draft',
+                        'reopen' => 'Reopen approved ACR',
+                    ][$action] ?? null,
+                ]))->values()->all(),
+            'manage' => AcrPermissions::MANAGE,
+            'extras' => [
+                ['permission' => AcrPermissions::ALL_DEPARTMENTS, 'label' => 'All departments (HR). Without it: only the departments the person is an authorized person of', 'implied' => true],
             ],
         ]];
     }

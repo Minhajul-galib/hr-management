@@ -239,7 +239,7 @@ const errorText = 'mt-1 text-xs text-red-600 dark:text-red-400';
 
 <template>
     <div class="py-6">
-        <div class="mx-auto max-w-7xl space-y-6 px-4">
+        <div class="space-y-6 px-4 sm:px-6 lg:px-8">
             <nav class="sticky top-0 z-10 -mx-4 overflow-x-auto border-b border-gray-200/80 bg-gray-100/90 px-4 py-3 backdrop-blur-md dark:border-gray-700/60 dark:bg-gray-900/90">
                 <div class="flex gap-2">
                     <a

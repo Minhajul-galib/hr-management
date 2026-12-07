@@ -37,7 +37,7 @@ class EmployeeAccessTest extends TestCase
         Storage::fake('local');
         Department::create(['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR']);
         Department::create(['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER']);
-        Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
+        Designation::create(['code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
     }
 
     private function userWith(string ...$permissions): User

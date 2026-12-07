@@ -46,7 +46,7 @@ class EmployeeImportTest extends TestCase
 
         $this->hr = Department::create(['code' => '101', 'name' => 'Human Resources', 'short_name' => 'HR']);
         $this->merch = Department::create(['code' => '102', 'name' => 'Merchandising', 'short_name' => 'MER']);
-        $this->designation = Designation::create(['designation_category_id' => $this->designationCategory()->id, 'code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
+        $this->designation = Designation::create(['code' => '202', 'title' => 'Senior Executive', 'serial' => 12]);
         $this->unit = Unit::create(['unit_code' => 'F01-HO', 'name' => 'Head Office']);
     }
 
@@ -233,14 +233,14 @@ class EmployeeImportTest extends TestCase
 
     public function test_two_records_with_the_same_name_are_never_guessed_between(): void
     {
-        $other = Designation::create(['designation_category_id' => $this->designationCategory('Merchandising')->id, 'code' => '203', 'title' => 'Senior Executive', 'serial' => 2]);
+        $other = Designation::create(['code' => '203', 'title' => 'Senior Executive', 'serial' => 2]);
 
         $analysis = $this->analyse([EmployeeSheets::EMPLOYEES => $this->sheet('Employees', [$this->emp('E1')])]);
 
         $item = $analysis['unresolved'][0];
         $this->assertSame(['designation', 'ambiguous'], [$item['field'], $item['reason']]);
         $this->assertEqualsCanonicalizing([$this->designation->id, $other->id], array_column($item['suggestions'], 'id'));
-        $this->assertStringContainsString('· Merchandising', collect($item['suggestions'])->firstWhere('id', $other->id)['label'], 'the category tells them apart');
+        $this->assertSame('Senior Executive (203)', collect($item['suggestions'])->firstWhere('id', $other->id)['label'], 'the code tells them apart');
     }
 
     public function test_a_record_in_the_trash_does_not_match_and_says_so(): void

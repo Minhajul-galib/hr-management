@@ -111,7 +111,7 @@ const open = (employee) => router.visit(route('employees.show', employee.id));
         </template>
 
         <div class="py-12">
-            <div class="mx-auto max-w-7xl space-y-6 sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="space-y-6 px-4 sm:px-6 lg:px-8">
                 <EmployeeImportResult v-if="lastImport" :result="lastImport" @dismiss="lastImport = null" />
 
                 <div class="grid grid-cols-3 gap-4 px-4 sm:px-0">

@@ -8,6 +8,7 @@ use Spatie\Permission\Models\Permission;
 use App\Models\User;
 use App\Models\Department;
 use App\Support\AuditPermissions;
+use App\Support\Acr\AcrPermissions;
 use App\Support\Employees\EmployeePermissions;
 use App\Support\MasterData\MasterDataRegistry;
 use Illuminate\Support\Facades\Hash;
@@ -65,7 +66,7 @@ class RolePermissionSeeder extends Seeder
         ];
 
         // পারমিশনগুলো ডাটাবেসে সেভ করা
-        foreach (array_merge($permissions, $workflowPermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names(), EmployeePermissions::names()) as $permission) {
+        foreach (array_merge($permissions, $workflowPermissions, MasterDataRegistry::allPermissionNames(), AuditPermissions::names(), EmployeePermissions::names(), AcrPermissions::names()) as $permission) {
             Permission::findOrCreate($permission);
         }
 

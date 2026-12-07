@@ -11,10 +11,16 @@ use App\Models\Employee;
 use App\Models\EmployeeAddress;
 use App\Models\EmployeeCategory;
 use App\Models\EmployeeFamilyMember;
+use App\Models\EmployeeLifeCycle;
+use App\Models\EmployeeSkill;
+use App\Models\AcrAppraisal;
+use App\Support\Acr\AcrAccess;
+use App\Support\Acr\AcrPermissions;
 use App\Models\EmploymentType;
 use App\Models\Grade;
 use App\Models\Section;
 use App\Models\Unit;
+use App\Models\User;
 use App\Support\Employees\EmployeeImporter;
 use App\Support\Employees\EmployeePermissions;
 use App\Support\Employees\EmployeeSheets;
@@ -116,7 +122,7 @@ class EmployeeController extends Controller
 
     public function show(Request $request, Employee $employee): Response
     {
-        $employee->load(['designation.category', 'department', 'section', 'unit', 'costCenter', 'grade', 'employeeCategory', 'employmentType', 'reportingTo', 'addresses', 'familyMembers', 'educations', 'experiences']);
+        $employee->load(['designation', 'department.designationCategory', 'section', 'unit', 'costCenter', 'grade', 'employeeCategory', 'employmentType', 'reportingTo', 'addresses', 'familyMembers', 'educations', 'experiences', 'skills']);
 
         $user = $request->user();
         $mayViewIdentification = EmployeePermissions::mayViewIdentification($user);
@@ -162,7 +168,8 @@ class EmployeeController extends Controller
                 'religion' => $employee->religion,
                 'nationality' => $employee->nationality,
                 'designation' => $employee->designation?->title,
-                'designation_category' => $employee->designation?->category?->name,
+                // A designation can sit in several categories, so this follows the department's ladder.
+                'designation_category' => $employee->department?->designationCategory?->name,
                 'department' => $employee->department?->name,
                 'section' => $employee->section?->name,
                 'unit' => $employee->unit?->name,
@@ -207,9 +214,24 @@ class EmployeeController extends Controller
                     'result_scale' => $e->result_scale,
                 ])->values(),
                 'experiences' => $experiences,
+                // In the order they were entered.
+                'skills' => $employee->skills->map(fn ($skill) => [
+                    'id' => $skill->id,
+                    'name' => $skill->name,
+                    'achieved_year' => $skill->achieved_year,
+                    'level' => $skill->level,
+                ])->values(),
             ],
-            // The tab to open on: the "view all" pages link to the matching one.
-            'tab' => in_array($request->query('tab'), ['personal', 'employment', 'family', 'education', 'experience'], true) ? $request->query('tab') : 'personal',
+            // The tab to open on: the "view all" pages link to the matching one. Family & Nominee is a part of the
+            // Personal Information tab, so a link to `family` opens that tab and says what to scroll to.
+            'tab' => in_array($request->query('tab'), ['personal', 'employment', 'education', 'experience', 'lifecycle', 'acr'], true) ? $request->query('tab') : 'personal',
+            'focus' => $request->query('tab') === 'family' ? 'family' : null,
+            // After joining the company: the stage the employee is in now, then the ones that ended (newest first).
+            // Experience is before joining. The name is the company's own (System Settings).
+            'lifeCycle' => $this->lifeCycleStages($employee, $now),
+            'lifeCycleLabel' => EmployeeLifeCycle::label(),
+            // The employee's ACRs that this person reaches; null (no tab) for a role without any ACR permission.
+            'acr' => $this->acrSummary($user, $employee),
             // Null (not empty) when this role may not see identification: the page shows a locked notice.
             'identification' => $identification,
             'can' => ['identification' => $mayViewIdentification, 'edit' => EmployeePermissions::allows($user, 'edit')],
@@ -525,7 +547,7 @@ class EmployeeController extends Controller
     /** The Add / Edit page: every value to start from, and the lists to choose from. */
     private function form(Request $request, ?Employee $employee): Response
     {
-        $employee?->load(['reportingTo', 'identification', 'addresses', 'familyMembers', 'educations', 'experiences']);
+        $employee?->load(['reportingTo', 'identification', 'addresses', 'familyMembers', 'educations', 'experiences', 'skills', 'lifeCycles']);
         $mayViewIdentification = EmployeePermissions::mayViewIdentification($request->user());
 
         $date = fn ($value) => $value?->format('Y-m-d') ?? '';
@@ -600,6 +622,24 @@ class EmployeeController extends Controller
                 'to_date' => $date($x->to_date),
                 'leaving_reason' => $text($x->leaving_reason),
             ])->values()->all() ?? [],
+            'skills' => $employee?->skills->map(fn ($skill) => [
+                'id' => $skill->id,
+                'name' => $skill->name,
+                'achieved_year' => $text($skill->achieved_year),
+                'level' => $text($skill->level),
+            ])->values()->all() ?? [],
+            'life_cycle' => $employee?->lifeCycles->map(fn ($stage) => [
+                'id' => $stage->id,
+                'from_date' => $date($stage->from_date),
+                'to_date' => $date($stage->to_date),
+                'designation_id' => $text($stage->designation_id),
+                'department_id' => $text($stage->department_id),
+                'section_id' => $text($stage->section_id),
+                'unit_id' => $text($stage->unit_id),
+                'grade_id' => $text($stage->grade_id),
+                'ended_by' => $text($stage->ended_by),
+                'remarks' => $text($stage->remarks),
+            ])->values()->all() ?? [],
         ];
 
         // The ID numbers are in the form only for a role that may see them.
@@ -626,7 +666,10 @@ class EmployeeController extends Controller
                 'natures' => Employee::NATURES,
                 'statuses' => Employee::STATUSES,
                 'relations' => EmployeeFamilyMember::RELATIONS,
+                'endedBy' => EmployeeLifeCycle::ENDED_BY,
+                'skillLevels' => EmployeeSkill::LEVELS,
             ],
+            'lifeCycleLabel' => EmployeeLifeCycle::label(),
             'can' => ['identification' => $mayViewIdentification, 'view' => EmployeePermissions::allows($request->user(), 'view')],
         ]);
     }
@@ -640,11 +683,19 @@ class EmployeeController extends Controller
     private function formOptions(?Employee $employee): array
     {
         // $map turns a record into its label (and anything else the form needs); a trashed one is marked.
-        $list = function (string $model, string $field, Closure $map) use ($employee): array {
+        // A stage of the life cycle may still point at a record that was trashed later: it stays in the list too.
+        $stageIds = fn (string $column): array => $employee
+            ? $employee->lifeCycles->pluck($column)->filter()->unique()->values()->all()
+            : [];
+
+        $list = function (string $model, string $field, Closure $map, ?string $stageColumn = null) use ($employee, $stageIds): array {
             $current = $employee?->{$field};
+            $inStages = $stageColumn ? $stageIds($stageColumn) : [];
 
             return $model::query()->withTrashed()
-                ->where(fn (Builder $query) => $query->whereNull('deleted_at')->when($current, fn ($q) => $q->orWhere('id', $current)))
+                ->where(fn (Builder $query) => $query->whereNull('deleted_at')
+                    ->when($current, fn ($q) => $q->orWhere('id', $current))
+                    ->when($inStages, fn ($q, $ids) => $q->orWhereIn('id', $ids)))
                 ->get()
                 ->map(function ($record) use ($map) {
                     $option = $map($record);
@@ -656,21 +707,33 @@ class EmployeeController extends Controller
                 ->values()->all();
         };
 
-        // Designations keep their own order: by category, then by serial (the ladder), and are shown grouped.
-        $designations = Designation::query()->withTrashed()->with('category')
-            ->where(fn (Builder $query) => $query->whereNull('deleted_at')->when($employee?->designation_id, fn ($q, $id) => $q->orWhere('id', $id)))
+        // Designations keep their own order: the master list's serial, most senior first. Each also
+        // carries its place in every category it is in (`ladders`: category id => place), so the form
+        // can offer the department's own ladder, in that ladder's order.
+        $designations = Designation::query()->withTrashed()->with('categories:id')
+            ->where(fn (Builder $query) => $query->whereNull('deleted_at')
+                ->when($employee?->designation_id, fn ($q, $id) => $q->orWhere('id', $id))
+                ->when($stageIds('designation_id'), fn ($q, $ids) => $q->orWhereIn('id', $ids)))
             ->get()
-            ->sortBy(fn (Designation $d) => [mb_strtolower((string) $d->category?->name), $d->serial ?? 0, mb_strtolower($d->title)])
-            ->map(fn (Designation $d) => ['id' => $d->id, 'label' => $d->title.($d->trashed() ? ' (deleted)' : ''), 'group' => $d->category?->name])
+            ->sortBy(fn (Designation $d) => [$d->serial ?? 0, mb_strtolower($d->title)])
+            ->map(fn (Designation $d) => [
+                'id' => $d->id,
+                'label' => $d->title.($d->trashed() ? ' (deleted)' : ''),
+                'ladders' => $d->categories->mapWithKeys(fn ($c) => [$c->id => $c->pivot->serial])->all(),
+            ])
             ->values()->all();
 
         return [
             'designations' => $designations,
-            'departments' => $list(Department::class, 'department_id', fn ($d) => ['label' => "{$d->name} ({$d->code})"]),
-            'sections' => $list(Section::class, 'section_id', fn ($s) => ['label' => $s->name, 'department_id' => $s->department_id]),
-            'units' => $list(Unit::class, 'unit_id', fn ($u) => ['label' => $u->name]),
+            // Each department carries the ladder it follows, which decides its designations.
+            'departments' => $list(Department::class, 'department_id', fn ($d) => [
+                'label' => "{$d->name} ({$d->code})",
+                'designation_category_id' => $d->designation_category_id,
+            ], 'department_id'),
+            'sections' => $list(Section::class, 'section_id', fn ($s) => ['label' => $s->name, 'department_id' => $s->department_id], 'section_id'),
+            'units' => $list(Unit::class, 'unit_id', fn ($u) => ['label' => $u->name], 'unit_id'),
             'costCenters' => $list(CostCenter::class, 'cost_center_id', fn ($c) => ['label' => $c->name]),
-            'grades' => $list(Grade::class, 'grade_id', fn ($g) => ['label' => (string) $g->code]),
+            'grades' => $list(Grade::class, 'grade_id', fn ($g) => ['label' => (string) $g->code], 'grade_id'),
             'employeeCategories' => $list(EmployeeCategory::class, 'employee_category_id', fn ($c) => ['label' => $c->name]),
             'employmentTypes' => $list(EmploymentType::class, 'employment_type_id', fn ($t) => ['label' => $t->name]),
         ];
@@ -708,6 +771,78 @@ class EmployeeController extends Controller
                 $disk->delete($file);
             }
         }
+    }
+
+    /**
+     * The life cycle as the personal file shows it, newest first: the stage the employee is in now (made from their
+     * own post, so every employee has one), then the stages that ended.
+     *
+     * @return list<array<string, mixed>>
+     */
+    /**
+     * The ACR tab of the file: this employee's ACRs that the person reaches, and whether they may start one.
+     *
+     * @return array{rows: list<array<string, mixed>>, canCreate: bool}|null
+     */
+    private function acrSummary(?User $user, Employee $employee): ?array
+    {
+        if (! $user?->canAny(AcrPermissions::opening())) {
+            return null;
+        }
+
+        $rows = AcrAccess::scopeAppraisals(AcrAppraisal::query()->where('employee_id', $employee->id), $user)
+            ->with('template:id,name')->orderByDesc('period_from')->orderByDesc('id')->get()
+            ->map(fn (AcrAppraisal $a) => [
+                'id' => $a->id,
+                'period' => $a->period_from->format('d-m-Y').' – '.$a->period_to->format('d-m-Y'),
+                'template' => $a->template?->name ?? ($a->form['name'] ?? null),
+                'status' => $a->status,
+                'status_label' => AcrAppraisalController::STATUS_LABELS[$a->status] ?? $a->status,
+                'total' => $a->total_points !== null ? (float) $a->total_points : null,
+                'final_grade' => $a->final_grade,
+            ])->values()->all();
+
+        return [
+            'rows' => $rows,
+            'canCreate' => AcrPermissions::allows($user, 'appraise') && AcrAccess::reachesEmployee($user, $employee) && ! AcrAccess::isSelf($user, $employee),
+        ];
+    }
+
+    private function lifeCycleStages(Employee $employee, Carbon $now): array
+    {
+        ['current' => $current, 'history' => $history] = $employee->lifeCycle();
+
+        $post = fn ($designation, $department, $section, $unit, $grade) => [
+            'designation' => $designation?->title,
+            'department' => $department?->name,
+            'section' => $section?->name,
+            'unit' => $unit?->name,
+            'grade' => $grade?->code,
+        ];
+
+        $stages = [[
+            'id' => 'current',
+            'current' => true,
+            'from_date' => $current['from_date']?->format('d-m-Y'),
+            'to_date' => null,
+            'duration' => $current['from_date'] ? self::duration((int) $current['from_date']->diffInMonths($now)) : null,
+            'ended_by' => null,
+            'remarks' => null,
+        ] + $post($current['designation'], $current['department'], $current['section'], $current['unit'], $current['grade'])];
+
+        foreach ($history as $stage) {
+            $stages[] = [
+                'id' => $stage->id,
+                'current' => false,
+                'from_date' => $stage->from_date->format('d-m-Y'),
+                'to_date' => $stage->to_date->format('d-m-Y'),
+                'duration' => $stage->to_date >= $stage->from_date ? self::duration((int) $stage->from_date->diffInMonths($stage->to_date->copy()->addDay())) : null,
+                'ended_by' => $stage->ended_by,
+                'remarks' => $stage->remarks,
+            ] + $post($stage->designation, $stage->department, $stage->section, $stage->unit, $stage->grade);
+        }
+
+        return $stages;
     }
 
     /** "6 Years 3 Months" from a number of months. */

@@ -127,4 +127,50 @@ class Employee extends Model
     {
         return $this->hasMany(EmployeeExperience::class)->orderBy('sort')->orderBy('id');
     }
+
+    /** The employee's ACRs (Performance Appraisals), the latest period first. */
+    public function acrAppraisals(): HasMany
+    {
+        return $this->hasMany(AcrAppraisal::class)->orderByDesc('period_from')->orderByDesc('id');
+    }
+
+    public function skills(): HasMany
+    {
+        return $this->hasMany(EmployeeSkill::class)->orderBy('sort')->orderBy('id');
+    }
+
+    /**
+     * The stages of the life cycle that have ended, oldest first: what happened after joining the company.
+     * The stage the employee is in now is not a row (see lifeCycle()).
+     */
+    public function lifeCycles(): HasMany
+    {
+        return $this->hasMany(EmployeeLifeCycle::class)->orderBy('from_date')->orderBy('id');
+    }
+
+    /**
+     * The whole life cycle, newest first: the stage the employee is in now, then the ones before it.
+     *
+     * The current stage is made from the employee's own current post, so every employee has one without
+     * anyone entering it: it starts the day after the last finished stage ended, or at the joining date.
+     *
+     * @return array{current: array<string, mixed>, history: \Illuminate\Support\Collection<int, EmployeeLifeCycle>}
+     */
+    public function lifeCycle(): array
+    {
+        $history = $this->lifeCycles()->with(['designation', 'department', 'section', 'unit', 'grade'])->get();
+        $last = $history->last();
+
+        return [
+            'current' => [
+                'from_date' => $last ? $last->to_date->copy()->addDay() : $this->joining_date,
+                'designation' => $this->designation,
+                'department' => $this->department,
+                'section' => $this->section,
+                'unit' => $this->unit,
+                'grade' => $this->grade,
+            ],
+            'history' => $history->reverse()->values(),
+        ];
+    }
 }

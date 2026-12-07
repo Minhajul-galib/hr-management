@@ -231,7 +231,7 @@ const getStatusBadgeClass = (isActive) => {
 
         <div class="py-12">
           
-            <div class="mx-auto max-w-7xl sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div class="px-4 sm:px-6 lg:px-8">
 
                 <div v-if="canCreate && (review || lastImport)" class="mb-6 space-y-6">
                     <ImportReview
@@ -383,7 +383,7 @@ const getStatusBadgeClass = (isActive) => {
             </div>
 
             <!-- ===== Units / Users Section ===== -->
-            <div v-if="canView && departments.length > 0" class="pt-6 mx-auto max-w-7xl sm:px-4 lg:px-4 xl:max-w-[1440px] 2xl:max-w-[1600px]">
+            <div v-if="canView && departments.length > 0" class="pt-6 px-4 sm:px-6 lg:px-8">
 
                 <!-- Section Header + Search -->
                 <div class="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg p-6 space-y-3 pb-2 flex flex-col md:flex-row md:items-center md:justify-between gap-3">

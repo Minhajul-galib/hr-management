@@ -318,15 +318,10 @@ final class MasterMatcher
             return []; // reporting_to has no table: the importer supplies its employees
         }
 
-        $categories = $field === 'designation' ? DB::table('designation_categories')->pluck('name', 'id')->all() : [];
-
-        return DB::table($spec['table'])->get()->map(function ($row) use ($spec, $field, $categories) {
+        return DB::table($spec['table'])->get()->map(function ($row) use ($spec) {
             $code = (string) $row->{$spec['column']};
             $names = array_values(array_filter(array_map(fn (string $c) => trim((string) ($row->{$c} ?? '')), $spec['names'])));
             $label = ($names[0] ?? $code).($names ? " ({$code})" : '');
-            if ($field === 'designation' && isset($categories[$row->designation_category_id ?? 0])) {
-                $label .= ' · '.$categories[$row->designation_category_id];
-            }
 
             return array_filter([
                 'id' => (int) $row->id,

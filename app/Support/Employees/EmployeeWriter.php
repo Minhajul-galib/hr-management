@@ -8,13 +8,15 @@ use App\Models\EmployeeEducation;
 use App\Models\EmployeeExperience;
 use App\Models\EmployeeFamilyMember;
 use App\Models\EmployeeIdentification;
+use App\Models\EmployeeLifeCycle;
+use App\Models\EmployeeSkill;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Saves what the Add / Edit Employee form sends (already validated by EmployeeRequest): the employee, the
- * ID numbers, the two addresses, and the family, education and experience lists, all or nothing.
+ * ID numbers, the two addresses, and the family, education, experience, skills and life cycle lists, all or nothing.
  *
  * A part that is not in the data is left as it is. That is how a role that may not see NID saves the form
  * without touching the numbers it never saw. A list that IS in the data is what the employee has afterwards:
@@ -36,6 +38,9 @@ final class EmployeeWriter
         'family' => [EmployeeFamilyMember::class, 'familyMembers', ['relation', 'name', 'occupation', 'mobile', 'nid_no', 'date_of_birth', 'is_nominee', 'nominee_share']],
         'education' => [EmployeeEducation::class, 'educations', ['degree', 'institution', 'board_university', 'passing_year', 'result', 'result_scale']],
         'experience' => [EmployeeExperience::class, 'experiences', ['organization', 'designation', 'from_date', 'to_date', 'leaving_reason']],
+        'skills' => [EmployeeSkill::class, 'skills', ['name', 'achieved_year', 'level']],
+        // The stages of the life cycle that have ended; the stage the employee is in now is made from their own post.
+        'life_cycle' => [EmployeeLifeCycle::class, 'lifeCycles', ['from_date', 'to_date', 'designation_id', 'department_id', 'section_id', 'unit_id', 'grade_id', 'ended_by', 'remarks']],
     ];
 
     /**
